@@ -9,6 +9,7 @@ from smartcard.System import readers
 from .nfc_manager import SpoolReader, NFCReader
 from .nfc_manager.nfc_reader import RESULT_OK
 from .paths import user_data_dir
+from . import library
 
 # App settings
 app = Flask(__name__)
@@ -198,6 +199,7 @@ def root():
     """
     return render_template("root.html", filament_presets=filament_presets,
                            user_presets=load_user_presets(),
+                           library=library.list_all(),
                            filament_types=SpoolReader.get_available_filament_types())
 
 
@@ -237,6 +239,36 @@ def delete_preset(payload: dict[str, Any]):
     socketio.emit("user_presets", presets, to=request.sid)
 
 
+# ---------------------------------------------------------------- filament library
+
+def _send_library(socket_id) -> None:
+    socketio.emit("library", library.list_all(), to=socket_id)
+
+
+@socketio.on("library_update")
+def library_update(payload: dict[str, Any]):
+    """
+    Rename an entry or change its note
+    """
+    try:
+        library.update(int(payload.get("id")), payload.get("name"), payload.get("note"))
+    except (TypeError, ValueError):
+        pass
+    _send_library(request.sid)
+
+
+@socketio.on("library_delete")
+def library_delete(payload: dict[str, Any]):
+    """
+    Delete an entry
+    """
+    try:
+        library.delete(int(payload.get("id")))
+    except (TypeError, ValueError):
+        pass
+    _send_library(request.sid)
+
+
 @socketio.on("cancel_nfc")
 def cancel_nfc():
     """
@@ -266,7 +298,13 @@ def _read_tag_async(socket_id):
     }
     if spool_data:
         result["data"] = spool_data
+        try:
+            result["library_id"] = library.record(spool_data, spool_data.get("uid"), "scanned")
+        except Exception as e:
+            print(f"[Error] Library: {e}")
     socketio.emit("read_done", result, to=socket_id)
+    if spool_data:
+        _send_library(socket_id)
 
 
 def _prepare_tag_data(tag_data: dict[str, Any]) -> dict[str, Any]:
@@ -310,11 +348,20 @@ def _write_tag_async(tag_data: dict[str, Any], exclude_uid: Optional[str], socke
     except Exception as e:
         print(f"[Error] {e}")
         code, uid = "write_failed", None
+    library_id = None
+    if code == RESULT_OK:
+        try:
+            library_id = library.record(tag_data, uid, "written")
+        except Exception as e:
+            print(f"[Error] Library: {e}")
     socketio.emit("write_done", {
         "success": code == RESULT_OK,
         "result": code,
-        "uid": uid
+        "uid": uid,
+        "library_id": library_id
     }, to=socket_id)
+    if code == RESULT_OK:
+        _send_library(socket_id)
 
 
 @socketio.on("create_dump")

@@ -15,7 +15,7 @@ const ERROR_TEXTS = {
 };
 
 function downloadTextFile(filename, content) {
-    const blob = new Blob([content], { type: "text/plain" });
+    const blob = new Blob([content], { type: filename.endsWith(".csv") ? "text/csv" : "text/plain" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = filename;
@@ -130,6 +130,7 @@ socket.on("read_done", (data) => {
         currentOp = null;
         loadFilamentData(data.data);
         updateNFCOverlay("hidden");
+        highlightLibraryEntry(data.library_id);
     } else {
         updateNFCOverlay("wait", ERROR_TEXTS[data.result] || ERROR_TEXTS["read_failed"]);
         setTimeout(() => { if(currentOp === "read") socket.emit("read_tag"); }, 1000);
@@ -139,6 +140,7 @@ socket.on("read_done", (data) => {
 socket.on("write_done", (data) => {
     if(currentOp !== "write" || data.result === "canceled") return;
     if(data.success) {
+        highlightLibraryEntry(data.library_id);
         if(isBatchMode()) {
             batchCount += 1;
             lastUid = data.uid;
@@ -172,6 +174,10 @@ socket.on("canceled", () => {
     batchData = null;
     batchCount = 0;
     updateNFCOverlay("hidden");
+});
+
+socket.on("library", (entries) => {
+    updateLibrary(entries);
 });
 
 socket.on("user_presets", (presets) => {

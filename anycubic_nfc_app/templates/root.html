@@ -15,11 +15,10 @@
 <body id="body">
 <div class="container py-4">
     <header class="pb-3 mb-4 border-bottom d-flex justify-content-between  justify-content-center">
-        <a href="https://www.youtube.com/@molodos" target="_blank"
-           class="d-flex align-items-center text-body-emphasis text-decoration-none">
+        <span class="d-flex align-items-center text-body-emphasis">
             <img src="/static/images/favicon/favicon.ico" height="32">
-            <span class="fs-4" style="margin-left: 16px;">Anycubic NFC App by Molodos</span>
-        </a>
+            <span class="fs-4" style="margin-left: 16px;">Anycubic NFC</span>
+        </span>
         <span class="fs-5" style="align-content: end;"><span id="connectionDot"></span>NFC Reader <span
                 id="connectionState">Disconnected</span></span>
     </header>
@@ -204,6 +203,40 @@
         </div>
     </div>
 
+    <div class="p-4 mb-4 border rounded-3 bg-body-tertiary" id="librarySection">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <h2 class="mb-0">Filament Library</h2>
+            <div class="d-flex gap-2">
+                <input type="search" class="form-control" id="librarySearch" placeholder="Search name, type, note..."
+                       style="min-width: 260px;">
+                <button class="btn btn-outline-dark text-nowrap" type="button" onclick="exportLibrary()">Export CSV
+                </button>
+            </div>
+        </div>
+        <p class="text-body-secondary">Every filament you write to or read from a tag is saved here automatically.
+            Identical filaments are combined into one entry. Click <b>Load</b> to put an entry into the form above.</p>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 library-table">
+                <thead>
+                <tr>
+                    <th></th>
+                    <th>Name</th>
+                    <th>Type</th>
+                    <th>Nozzle</th>
+                    <th>Bed</th>
+                    <th>Weight</th>
+                    <th title="Number of different tags">Tags</th>
+                    <th>Last used</th>
+                    <th></th>
+                </tr>
+                </thead>
+                <tbody id="libraryBody"></tbody>
+            </table>
+        </div>
+        <p class="text-body-secondary mt-3 mb-0" id="libraryEmpty">No filaments yet. Write or read a tag and it
+            shows up here.</p>
+    </div>
+
     <div class="row align-items-md-stretch">
         <div class="col-md-6 mb-2">
             <div class="h-100 p-5 bg-info-subtle border rounded-3">
@@ -238,9 +271,11 @@
     <script src="/static/script/optional-fields.js"></script>
     <script src="/static/script/color-picker.js"></script>
     <script src="/static/script/presets.js"></script>
+    <script src="/static/script/library.js"></script>
     <script>
         updatePresets({{ filament_presets | tojson }});
         updateUserPresets({{ user_presets | tojson }});
+        updateLibrary({{ library | tojson }});
     </script>
     <script src="/static/script/websocket.js"></script>
 </div>
