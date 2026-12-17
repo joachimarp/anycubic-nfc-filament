@@ -30,6 +30,25 @@
             <p class="col-md-8 fs-4">Use this tool to configure your spool data and write it to a NFC tag for a third
                 party spool in a ACE Pro compatible way.</p>
             <form id="spoolForm" class="fs-5">
+                <div class="row align-items-end mb-2">
+                    <div class="col-sm-5 mb-3">
+                        <label for="userPreset" class="form-label">My Presets</label>
+                        <select class="form-select" id="userPreset" aria-describedby="userPresetHelp">
+                            <option value="" selected>(No saved preset)</option>
+                        </select>
+                        <div id="userPresetHelp" class="form-text fs-6">Save your favourite filaments (type, color,
+                            temperatures, weight) and load them with one click
+                        </div>
+                    </div>
+                    <div class="col-sm-7 mb-3 pb-4">
+                        <button class="btn btn-outline-dark me-2" type="button" onclick="saveUserPreset()">Save current
+                            as preset
+                        </button>
+                        <button class="btn btn-outline-danger" type="button" id="deletePresetBtn"
+                                onclick="deleteUserPreset()" disabled>Delete preset
+                        </button>
+                    </div>
+                </div>
                 <div class="row">
                     <div class="col-sm-3 mb-3">
                         <label for="type" class="form-label">Filament Type</label>
@@ -47,6 +66,17 @@
                         <label class="form-label">Color</label>
                         <div id="colorPicker"></div>
                         <input type="hidden" id="colorInput" name="color" required>
+                    </div>
+                    <div class="col-sm-3 mb-3">
+                        <label for="weight" class="form-label">Spool Weight</label>
+                        <select class="form-select" id="weight" name="weight">
+                            <option value="250">250 g</option>
+                            <option value="500">500 g</option>
+                            <option value="750">750 g</option>
+                            <option value="1000" selected>1 kg</option>
+                            <option value="2000">2 kg</option>
+                            <option value="3000">3 kg</option>
+                        </select>
                     </div>
                 </div>
                 <div class="row">
@@ -157,6 +187,15 @@
                         </label>
                     </div>
                 </div>
+                <div class="mb-3">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" value="" id="batchMode">
+                        <label class="form-check-label" for="batchMode">
+                            Batch mode: write the same data to several tags in a row (just lay one tag after another
+                            on the reader)
+                        </label>
+                    </div>
+                </div>
                 <button class="btn btn-outline-dark btn-lg mt-2 me-2" type="button" onclick="readTag()">Read from NFC
                     Tag
                 </button>
@@ -201,21 +240,22 @@
     <script src="/static/script/presets.js"></script>
     <script>
         updatePresets({{ filament_presets | tojson }});
+        updateUserPresets({{ user_presets | tojson }});
     </script>
     <script src="/static/script/websocket.js"></script>
 </div>
 
 <div class="backdrop" id="backdrop" style="display: none;">
     <div class="p-5 bg-secondary-subtle border rounded-3 nfc-overlay">
-        <img src="/static/images/nfc.png" style="width: 125px; height: 125px;">
+        <img id="nfcImage" src="/static/images/nfc.png" style="width: 125px; height: 125px;">
+        <div id="nfcSuccessIcon" class="nfc-success" style="display: none;">&#10003;</div>
         <div class="nfc-text">
-            <h2>Waiting for NFC Tag...</h2>
-            <p class="fs-5">Please lay the NFC tag on the scanner. Make sure to not move it away until this prompt
-                closes automatically.</p>
-            <p class="fs-6 nfc-error" id="nfcError" style="display: none">An error occurred. Please remove the tag, wait
-                for the scanner light to turn red and try again (cancel if if won't turn green). Also make sure that a
-                NFC reader is connected.</p>
-            <button class="btn btn-outline-dark" type="button" onclick="cancelNFC()">Cancel</button>
+            <h2 id="nfcTitle">Waiting for NFC Tag...</h2>
+            <p class="fs-5" id="nfcHint">Please lay the NFC tag on the scanner. Make sure to not move it away until
+                this prompt closes automatically.</p>
+            <p class="fs-5 fw-bold text-success" id="nfcBatchInfo" style="display: none"></p>
+            <p class="fs-6 nfc-error" id="nfcError" style="display: none"></p>
+            <button class="btn btn-outline-dark" type="button" id="nfcCancelBtn" onclick="cancelNFC()">Cancel</button>
         </div>
     </div>
 </div>

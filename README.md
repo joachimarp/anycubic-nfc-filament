@@ -1,5 +1,10 @@
 # Anycubic NFC Filament
 
+> **Community build with extras:** own app window (no browser/console needed), Windows installer with desktop icon,
+> automatic check after writing, batch mode for several tags, saved custom presets, selectable spool weight,
+> works offline, only reachable from this computer, reader re-plug detection.
+> The installer is built automatically by GitHub Actions (see "Releases").
+
 A tool to create NFC tags compatible with the Anycubic ACE Pro for third party filament spools.
 
 <p align="center">

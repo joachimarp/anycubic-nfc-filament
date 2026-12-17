@@ -27,8 +27,11 @@ function loadFilamentData(data) {
     if(typeSelector.value != type) {
         typeSelector.value = type;
     }
-    if("color" in data) {
+    if("color" in data && data["color"]) {
         setColor(data["color"]);
+    }
+    if("weight" in data && document.querySelector('#weight option[value="' + data["weight"] + '"]')) {
+        document.getElementById("weight").value = String(data["weight"]);
     }
     for (const key in finalData) {
         document.getElementById(key).value = finalData[key] === 0 ? "" : finalData[key];
@@ -37,7 +40,9 @@ function loadFilamentData(data) {
 
 function loadPreset(type) {
     if(type in presets) {
-        loadFilamentData(presets[type])
+        // Built-in presets keep the chosen spool weight
+        const {weight, ...rest} = presets[type];
+        loadFilamentData(rest);
     }
 }
 
@@ -69,10 +74,73 @@ function getFilamentData() {
             "nozzle_max": getIntDefault("nozzleMaxC", 0)
         },
         "bed_min": getIntDefault("bedMin", 0),
-        "bed_max": getIntDefault("bedMax", 0)
+        "bed_max": getIntDefault("bedMax", 0),
+        "weight": parseInt(document.getElementById("weight").value)
     };
 }
 
 typeSelector.addEventListener("change", function(event) {
     loadPreset(event.target.value);
 });
+
+// ---------------------------------------------------------------- custom presets
+
+var userPresets = {};
+const userPresetSelector = document.getElementById("userPreset");
+
+function updateUserPresets(presetsFromServer) {
+    userPresets = presetsFromServer || {};
+    const selected = userPresetSelector.value;
+    userPresetSelector.innerHTML = "";
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = Object.keys(userPresets).length ? "(Select a saved preset)" : "(No saved preset)";
+    userPresetSelector.appendChild(empty);
+    Object.keys(userPresets).sort((a, b) => a.localeCompare(b)).forEach((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        userPresetSelector.appendChild(option);
+    });
+    userPresetSelector.value = (selected in userPresets) ? selected : "";
+    document.getElementById("deletePresetBtn").disabled = userPresetSelector.value === "";
+}
+
+function saveUserPreset() {
+    if(!typeSelector.value) {
+        alert("Please select a filament type first.");
+        return;
+    }
+    const suggestion = userPresetSelector.value || typeSelector.value;
+    const name = (prompt("Name for this preset (e.g. \"Sunlu PETG Black\"):", suggestion) || "").trim();
+    if(!name) return;
+    if(name in userPresets && !confirm("A preset called \"" + name + "\" already exists. Overwrite it?")) return;
+    socket.emit("save_preset", {"name": name, "data": getFilamentData()});
+    userPresetSelector.dataset.pending = name;
+}
+
+function deleteUserPreset() {
+    const name = userPresetSelector.value;
+    if(!name || !confirm("Delete the preset \"" + name + "\"?")) return;
+    socket.emit("delete_preset", {"name": name});
+}
+
+userPresetSelector.addEventListener("change", function(event) {
+    const name = event.target.value;
+    document.getElementById("deletePresetBtn").disabled = name === "";
+    if(name in userPresets) {
+        loadFilamentData(userPresets[name]);
+    }
+});
+
+// Select a freshly saved preset
+const _origUpdateUserPresets = updateUserPresets;
+updateUserPresets = function(presetsFromServer) {
+    _origUpdateUserPresets(presetsFromServer);
+    const pending = userPresetSelector.dataset.pending;
+    if(pending && pending in userPresets) {
+        userPresetSelector.value = pending;
+        document.getElementById("deletePresetBtn").disabled = false;
+        delete userPresetSelector.dataset.pending;
+    }
+};

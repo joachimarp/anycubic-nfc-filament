@@ -1,21 +1,20 @@
-import argparse
-
-import eventlet
-from smartcard.System import readers
-
-eventlet.monkey_patch()
-
+import json
+import socket
 from typing import Any, Optional
 
 from flask import Flask, render_template, request
 from flask_socketio import SocketIO
+from smartcard.System import readers
 
 from .nfc_manager import SpoolReader, NFCReader
+from .nfc_manager.nfc_reader import RESULT_OK
+from .paths import user_data_dir
 
 # App settings
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 1 * 1024 * 1024  # Max upload size of 1MB
-socketio = SocketIO(app, async_mode="eventlet")
+# "threading" instead of eventlet: works together with the desktop window and needs no monkey patching
+socketio = SocketIO(app, async_mode="threading")
 
 
 # Fix error handling
@@ -163,15 +162,42 @@ filament_presets: dict[str, dict[str, Any]] = {
     },
 }
 
+# ---------------------------------------------------------------- custom presets
+
+USER_PRESETS_FILE = user_data_dir() / "presets.json"
+ALLOWED_WEIGHTS = (250, 500, 750, 1000, 2000, 3000)
+
+
+def load_user_presets() -> dict[str, dict[str, Any]]:
+    """
+    Load the presets the user saved
+    """
+    try:
+        data = json.loads(USER_PRESETS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_user_presets(presets: dict[str, dict[str, Any]]) -> None:
+    """
+    Save the user presets
+    """
+    tmp = USER_PRESETS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(presets, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(USER_PRESETS_FILE)
+
+
 spool_reader: SpoolReader = SpoolReader()
 
 
-@app.route("/", methods=["GET", "POST"])
+@app.route("/", methods=["GET"])
 def root():
     """
     Root page
     """
     return render_template("root.html", filament_presets=filament_presets,
+                           user_presets=load_user_presets(),
                            filament_types=SpoolReader.get_available_filament_types())
 
 
@@ -182,7 +208,33 @@ def handle_ping():
     """
     socketio.emit("nfc_state", {
         "reader_connected": spool_reader.get_connection_state()
-    })
+    }, to=request.sid)
+
+
+@socketio.on("save_preset")
+def save_preset(payload: dict[str, Any]):
+    """
+    Save a custom preset
+    """
+    name = str(payload.get("name", "")).strip()[:40]
+    data = payload.get("data")
+    if not name or not isinstance(data, dict):
+        return
+    presets = load_user_presets()
+    presets[name] = data
+    save_user_presets(presets)
+    socketio.emit("user_presets", presets, to=request.sid)
+
+
+@socketio.on("delete_preset")
+def delete_preset(payload: dict[str, Any]):
+    """
+    Delete a custom preset
+    """
+    presets = load_user_presets()
+    presets.pop(str(payload.get("name", "")), None)
+    save_user_presets(presets)
+    socketio.emit("user_presets", presets, to=request.sid)
 
 
 @socketio.on("cancel_nfc")
@@ -191,7 +243,7 @@ def cancel_nfc():
     Cancel the current nfc action
     """
     spool_reader.cancel_wait_for_tag()
-    socketio.emit("canceled")
+    socketio.emit("canceled", to=request.sid)
 
 
 @socketio.on("read_tag")
@@ -207,38 +259,62 @@ def _read_tag_async(socket_id):
     Read from a tag (async)
     :param socket_id: Id of the socket to respond to
     """
-    spool_data: Optional[dict[str, Any]] = spool_reader.read_spool()
+    code, spool_data = spool_reader.read_spool()
     result: dict[str, Any] = {
-        "success": spool_data is not None
+        "success": code == RESULT_OK,
+        "result": code
     }
     if spool_data:
         result["data"] = spool_data
     socketio.emit("read_done", result, to=socket_id)
 
 
+def _prepare_tag_data(tag_data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Fill in the fixed spool values. Weight can be chosen, the length is scaled accordingly
+    (330 m for 1 kg of 1.75 mm filament).
+    """
+    try:
+        weight = int(tag_data.get("weight", 1000))
+    except (TypeError, ValueError):
+        weight = 1000
+    if weight not in ALLOWED_WEIGHTS:
+        weight = 1000
+    tag_data["weight"] = weight
+    tag_data["diameter"] = 1.75
+    tag_data["length"] = round(330 * weight / 1000)
+    return tag_data
+
+
 @socketio.on("write_tag")
-def write_tag(tag_data: dict[str, Any]):
+def write_tag(payload: dict[str, Any]):
     """
     Write to a tag
-    :param tag_data: Data to write to the tag
+    :param payload: {"data": tag data, "exclude_uid": optional uid to skip (batch mode)}
     """
-    tag_data["diameter"] = 1.75
-    tag_data["length"] = 330
-    tag_data["weight"] = 1000
-    socketio.start_background_task(_write_tag_async, tag_data, request.sid)
+    # Backwards compatible: payload may be the tag data itself
+    tag_data = payload.get("data", payload)
+    exclude_uid: Optional[str] = payload.get("exclude_uid") if "data" in payload else None
+    socketio.start_background_task(_write_tag_async, _prepare_tag_data(tag_data), exclude_uid, request.sid)
 
 
-def _write_tag_async(tag_data: dict[str, Any], socket_id):
+def _write_tag_async(tag_data: dict[str, Any], exclude_uid: Optional[str], socket_id):
     """
     Write to a tag (async)
     :param tag_data: Date to write to the tag
+    :param exclude_uid: Skip this tag
     :param socket_id: Id of the socket to respond to
     """
-    success: bool = spool_reader.write_spool(spool_specs=tag_data)
-    result: dict[str, Any] = {
-        "success": success
-    }
-    socketio.emit("write_done", result, to=socket_id)
+    try:
+        code, uid = spool_reader.write_spool(spool_specs=tag_data, exclude_uid=exclude_uid)
+    except Exception as e:
+        print(f"[Error] {e}")
+        code, uid = "write_failed", None
+    socketio.emit("write_done", {
+        "success": code == RESULT_OK,
+        "result": code,
+        "uid": uid
+    }, to=socket_id)
 
 
 @socketio.on("create_dump")
@@ -254,9 +330,10 @@ def _create_dump_async(socket_id):
     Read from a tag (async)
     :param socket_id: Id of the socket to respond to
     """
-    uid, dump_data = spool_reader.read_spool_raw()
+    code, uid, dump_data = spool_reader.read_spool_raw()
     result: dict[str, Any] = {
-        "success": dump_data is not None
+        "success": code == RESULT_OK,
+        "result": code
     }
     if dump_data:
         result["filename"] = f"spool_dump_{uid}.txt"
@@ -264,12 +341,17 @@ def _create_dump_async(socket_id):
     socketio.emit("dump_done", result, to=socket_id)
 
 
+# ---------------------------------------------------------------- startup helpers
+
 def get_connected_readers() -> list[str]:
     """
     Get the connected readers
     :return: List of connected readers
     """
-    return [r.name.lower() for r in readers()]
+    try:
+        return [r.name.lower() for r in readers()]
+    except Exception:
+        return []
 
 
 def set_preferred_reader(reader_filter: str) -> None:
@@ -281,28 +363,31 @@ def set_preferred_reader(reader_filter: str) -> None:
         NFCReader.preferred_reader = reader_filter
 
 
-def start_web_app(port: int):
+def find_free_port(preferred: int = 8080, host: str = "127.0.0.1") -> int:
     """
-    Init point of the web app
-    :param port: The server port
+    Use the preferred port if it is free, else any free port
     """
-    # Parse args
-    parser: argparse.ArgumentParser = argparse.ArgumentParser()
-    parser.add_argument('--print_readers', action='store_true',
-                        help='Add this flag to print connected readers on startup')
-    parser.add_argument('--preferred_reader', type=str, default=None,
-                        help='Default reader to select (the reader name must contain that)')
-    args = parser.parse_args()
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    raise RuntimeError("No free port found")
 
-    # Start web app
-    if args.print_readers:
-        print(f"Connected readers: {get_connected_readers()}\n")
 
-    # Add extra supported reader
-    if args.preferred_reader:
-        print(f"Set '{args.preferred_reader}' as preferred reader (the reader name must contain that)\n")
-        set_preferred_reader(args.preferred_reader)
+def run_server(port: int, host: str = "127.0.0.1") -> None:
+    """
+    Run the web server (blocking). Only reachable from this computer by default.
+    """
+    socketio.run(app, port=port, host=host, allow_unsafe_werkzeug=True, use_reloader=False, log_output=False)
 
-    print("Anycubic NFC App started. Access it under http://localhost:8080")
-    print("Press Ctrl+C or just close this window to exit")
-    socketio.run(app, port=port, host="0.0.0.0")
+
+def start_web_app(port: int = 8080):
+    """
+    Init point of the browser version (kept for compatibility, see desktop.py for the app window)
+    :param port: The preferred server port
+    """
+    from .desktop import main
+    main(["--browser", "--port", str(port)])

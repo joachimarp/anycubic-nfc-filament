@@ -1,5 +1,18 @@
 const socket = io();
-var canceled = false;
+
+// Current tag operation: null, "read", "write" or "dump"
+var currentOp = null;
+// Batch mode state
+var batchCount = 0;
+var lastUid = null;
+var batchData = null;
+
+const ERROR_TEXTS = {
+    "read_failed": "Reading failed. Please remove the tag, wait for the scanner light to turn red and try again.",
+    "write_failed": "Writing failed. Please remove the tag, wait for the scanner light to turn red and lay it on again.",
+    "verify_failed": "The tag was written, but the check afterwards found wrong data (was the tag moved?). " +
+        "Keep the tag on the reader, it will be written again."
+};
 
 function downloadTextFile(filename, content) {
     const blob = new Blob([content], { type: "text/plain" });
@@ -22,38 +35,84 @@ function updateConnectionState(connected) {
     }
 }
 
-function updateNFCOverlay(show, showError=false) {
-    var body = document.getElementById('body');
-    var overlay = document.getElementById('backdrop');
-    var error = document.getElementById('nfcError');
-    if(show) {
-        body.style = "overflow: hidden";
-        if(showError) {
-            error.style = "";
-        } else {
-            error.style = "display: none;";
-        }
-        overlay.style = "";
-    } else {
+function showElement(id, show) {
+    document.getElementById(id).style.display = show ? "" : "none";
+}
+
+/**
+ * Show the overlay
+ * @param state "wait", "success" or "hidden"
+ * @param errorText Optional error text
+ */
+function updateNFCOverlay(state, errorText = null) {
+    const body = document.getElementById("body");
+    if(state === "hidden") {
         body.style = "";
-        overlay.style = "display: none;";
+        showElement("backdrop", false);
+        return;
     }
+    body.style = "overflow: hidden";
+    showElement("backdrop", true);
+    showElement("nfcImage", state === "wait");
+    showElement("nfcSuccessIcon", state === "success");
+
+    const error = document.getElementById("nfcError");
+    error.innerText = errorText || "";
+    showElement("nfcError", !!errorText);
+
+    const batchInfo = document.getElementById("nfcBatchInfo");
+    if(currentOp === "write" && batchData && batchCount > 0) {
+        batchInfo.innerText = batchCount + (batchCount === 1 ? " tag" : " tags") + " written successfully \u2713";
+        showElement("nfcBatchInfo", true);
+    } else {
+        showElement("nfcBatchInfo", false);
+    }
+
+    if(state === "success") {
+        document.getElementById("nfcTitle").innerText = "Tag written successfully";
+        document.getElementById("nfcHint").innerText = "The data was written and checked. You can remove the tag.";
+    } else if(currentOp === "write" && batchData && batchCount > 0) {
+        document.getElementById("nfcTitle").innerText = "Next tag, please";
+        document.getElementById("nfcHint").innerText = "Remove the tag and lay the next one on the scanner. " +
+            "Press \u201cDone\u201d when you are finished.";
+    } else {
+        document.getElementById("nfcTitle").innerText = "Waiting for NFC Tag...";
+        document.getElementById("nfcHint").innerText = "Please lay the NFC tag on the scanner. Make sure to not " +
+            "move it away until this prompt closes automatically.";
+    }
+    document.getElementById("nfcCancelBtn").innerText =
+        (currentOp === "write" && batchData && batchCount > 0) ? "Done" : "Cancel";
+    showElement("nfcCancelBtn", state !== "success");
 }
 
 function readTag() {
-    updateNFCOverlay(true);
+    currentOp = "read";
+    updateNFCOverlay("wait");
     socket.emit("read_tag");
+}
+
+function sendWrite(excludeUid) {
+    socket.emit("write_tag", {"data": batchData, "exclude_uid": excludeUid});
 }
 
 function writeTag() {
     if(document.getElementById("spoolForm").reportValidity()) {
-        updateNFCOverlay(true);
-        socket.emit("write_tag", getFilamentData());
+        currentOp = "write";
+        batchCount = 0;
+        lastUid = null;
+        batchData = getFilamentData();
+        updateNFCOverlay("wait");
+        sendWrite(null);
     }
 }
 
+function isBatchMode() {
+    return document.getElementById("batchMode").checked;
+}
+
 function createDump() {
-    updateNFCOverlay(true);
+    currentOp = "dump";
+    updateNFCOverlay("wait");
     socket.emit("create_dump");
 }
 
@@ -66,58 +125,62 @@ socket.on("nfc_state", (data) => {
 });
 
 socket.on("read_done", (data) => {
-    if(canceled) {
-        // Ignore if canceled
-        canceled = false;
-        return;
-    }
+    if(currentOp !== "read" || data.result === "canceled") return;
     if(data.success) {
+        currentOp = null;
         loadFilamentData(data.data);
-        updateNFCOverlay(false);
+        updateNFCOverlay("hidden");
     } else {
-        updateNFCOverlay(true, true);
-        socket.emit("read_tag");
+        updateNFCOverlay("wait", ERROR_TEXTS[data.result] || ERROR_TEXTS["read_failed"]);
+        setTimeout(() => { if(currentOp === "read") socket.emit("read_tag"); }, 1000);
     }
 });
 
 socket.on("write_done", (data) => {
-    if(canceled) {
-        // Ignore if canceled
-        canceled = false;
-        return;
-    }
+    if(currentOp !== "write" || data.result === "canceled") return;
     if(data.success) {
-        updateNFCOverlay(false);
+        if(isBatchMode()) {
+            batchCount += 1;
+            lastUid = data.uid;
+            updateNFCOverlay("wait");
+            sendWrite(lastUid);  // Wait for the next (different) tag
+        } else {
+            currentOp = null;
+            updateNFCOverlay("success");
+            setTimeout(() => { if(currentOp === null) updateNFCOverlay("hidden"); }, 1500);
+        }
     } else {
-        updateNFCOverlay(true, true);
-        socket.emit("write_tag", getFilamentData());
-    }
-})
-
-socket.on("dump_done", (data) => {
-    if(canceled) {
-        // Ignore if canceled
-        canceled = false;
-        return;
-    }
-    if(data.success) {
-        downloadTextFile(data.filename, data.data);
-        updateNFCOverlay(false);
-    } else {
-        updateNFCOverlay(true, true);
-        socket.emit("create_dump");
+        updateNFCOverlay("wait", ERROR_TEXTS[data.result] || ERROR_TEXTS["write_failed"]);
+        setTimeout(() => { if(currentOp === "write") sendWrite(null); }, 1000);
     }
 });
 
-socket.on("canceled", (data) => {
-    // Note canceled action
-    canceled = true;
-    updateNFCOverlay(false);
-})
+socket.on("dump_done", (data) => {
+    if(currentOp !== "dump" || data.result === "canceled") return;
+    if(data.success) {
+        currentOp = null;
+        downloadTextFile(data.filename, data.data);
+        updateNFCOverlay("hidden");
+    } else {
+        updateNFCOverlay("wait", ERROR_TEXTS[data.result] || ERROR_TEXTS["read_failed"]);
+        setTimeout(() => { if(currentOp === "dump") socket.emit("create_dump"); }, 1000);
+    }
+});
 
-socket.on("disconnect", (data) => {
+socket.on("canceled", () => {
+    currentOp = null;
+    batchData = null;
+    batchCount = 0;
+    updateNFCOverlay("hidden");
+});
+
+socket.on("user_presets", (presets) => {
+    updateUserPresets(presets);
+});
+
+socket.on("disconnect", () => {
     updateConnectionState(false);
-})
+});
 
 setInterval(() => {
     socket.emit("ping");

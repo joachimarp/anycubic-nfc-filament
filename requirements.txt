@@ -1,6 +1,6 @@
 Flask
-pyscard
 Flask-SocketIO
-eventlet
-argparse
+simple-websocket
+pyscard
+pywebview
 pyinstaller

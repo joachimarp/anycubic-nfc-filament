@@ -47,3 +47,19 @@
 .nfc-error {
     color: #df2323;
 }
+
+.nfc-overlay {
+    min-width: 560px;
+}
+
+.nfc-success {
+    width: 125px;
+    height: 125px;
+    min-width: 125px;
+    border-radius: 50%;
+    background-color: #4caf50;
+    color: #fff;
+    font-size: 80px;
+    line-height: 125px;
+    text-align: center;
+}

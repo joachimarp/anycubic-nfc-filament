@@ -6,6 +6,13 @@ from smartcard.CardConnection import CardConnection
 from smartcard.System import readers
 from smartcard.reader.Reader import Reader
 
+# Result codes for tag operations
+RESULT_OK = "ok"
+RESULT_CANCELED = "canceled"
+RESULT_READ_FAILED = "read_failed"
+RESULT_WRITE_FAILED = "write_failed"
+RESULT_VERIFY_FAILED = "verify_failed"
+
 
 class CardData:
     """
@@ -31,6 +38,18 @@ class CardData:
         return "\n".join(pages)
 
 
+def _safe_disconnect(connection: Optional[CardConnection]) -> None:
+    """
+    Disconnect from a card without raising errors
+    """
+    if connection is None:
+        return
+    try:
+        connection.disconnect()
+    except Exception:
+        pass
+
+
 class NFCReader:
     """
     A wrapper for NFC reader devices
@@ -40,7 +59,7 @@ class NFCReader:
     supported_readers: list[list[str]] = [
         ["acr122"],
         ["acr1252", "picc"],  # The ACR1252 will be recognized as two readers: PICC and SAM (SAM won`t work)
-        ["acr1552", "picc"],  # The ACR1252 will be recognized as two readers: PICC and SAM (SAM won`t work)
+        ["acr1552", "picc"],  # The ACR1552 will be recognized as two readers: PICC and SAM (SAM won`t work)
     ]
     preferred_reader: Optional[str] = None
 
@@ -48,21 +67,36 @@ class NFCReader:
         """
         Create an instance
         """
-        self.waiting_for_tag: bool = False
-        self.reader: Optional[Reader] = self._get_reader()
-        checker_thread = threading.Thread(target=self.update_connection_state)
+        self._cancel = threading.Event()
+        self._lock = threading.Lock()  # Only one tag operation at a time
+        self.reader: Optional[Reader] = self._get_reader_safe()
+        checker_thread = threading.Thread(target=self.update_connection_state, name="nfc-reader-watch")
         checker_thread.daemon = True
         checker_thread.start()
 
+    # ------------------------------------------------------------------ reader detection
+
     def update_connection_state(self) -> None:
         """
-        Update the connection state
+        Keep the reader reference up to date (handles unplugging and re-plugging)
         """
         while True:
-            new_reader: Optional[Reader] = self._get_reader()
+            new_reader: Optional[Reader] = self._get_reader_safe()
             if str(self.reader) != str(new_reader):
                 self.reader = new_reader
             time.sleep(1)
+
+    @classmethod
+    def _get_reader_safe(cls) -> Optional[Reader]:
+        """
+        Get the reader, never raise. On Windows the smart card service stops when the last
+        reader is unplugged, which makes readers() raise. Without this the watcher thread died
+        and the app never noticed a re-plugged reader.
+        """
+        try:
+            return cls._get_reader()
+        except Exception:
+            return None
 
     @classmethod
     def _get_reader(cls) -> Optional[Reader]:
@@ -84,14 +118,12 @@ class NFCReader:
             for reader in available_readers:
                 # There are multiple supported readers
                 for parts in cls.supported_readers:
-                    is_supported = True
                     # Each supported reader has multiple parts that the name needs to contain
-                    for part in parts:
-                        if part.lower() not in reader.name.lower():
-                            is_supported = False
-                    if is_supported:
+                    if all(part.lower() in reader.name.lower() for part in parts):
                         found_reader = reader
         return found_reader
+
+    # ------------------------------------------------------------------ low level
 
     @classmethod
     def _read_page(cls, connection: CardConnection, page: int) -> Optional[bytes]:
@@ -103,10 +135,9 @@ class NFCReader:
         """
         read_page_command: list[int] = [0xFF, 0xB0, 0x00, page, 0x04]
         response, sw1, sw2 = connection.transmit(read_page_command)
-        if sw1 == 0x90 and sw2 == 0x00:
-            return response
-        else:
-            return None
+        if sw1 == 0x90 and sw2 == 0x00 and len(response) >= 4:
+            return bytes(response[:4])
+        return None
 
     @classmethod
     def _write_page(cls, connection: CardConnection, page: int, data: bytes) -> bool:
@@ -119,61 +150,136 @@ class NFCReader:
         """
         write_page_command: List[int] = [0xFF, 0xD6, 0x00, page, 0x04] + list(data)
         response, sw1, sw2 = connection.transmit(write_page_command)
-        if sw1 == 0x90 and sw2 == 0x00:
-            return True
-        else:
-            return False
+        return sw1 == 0x90 and sw2 == 0x00
 
-    def _wait_for_card(self) -> Optional[CardConnection]:
+    @classmethod
+    def _read_uid(cls, connection: CardConnection) -> Optional[str]:
         """
-        Wait for a card to be found
-        :return: The connection to the card (if possible)
+        Read the UID of the card currently on the reader
+        :return: UID as hex string or None
         """
-        if not self.reader:
-            return None
-        connection: CardConnection = self.reader.createConnection()
-        self.waiting_for_tag = True
-        while self.waiting_for_tag:
-            try:
-                connection.connect()
-                self.waiting_for_tag = False
-                return connection
-            except Exception:
+        try:
+            response, sw1, sw2 = connection.transmit([0xFF, 0xCA, 0x00, 0x00, 0x00])
+            if sw1 == 0x90 and sw2 == 0x00 and response:
+                return "".join(f"{x:02x}" for x in response)
+        except Exception:
+            pass
+        return None
+
+    # ------------------------------------------------------------------ operation handling
+
+    def cancel(self) -> None:
+        """
+        Cancel the currently running tag operation
+        """
+        self._cancel.set()
+
+    @property
+    def canceled(self) -> bool:
+        return self._cancel.is_set()
+
+    def _begin(self) -> None:
+        """
+        Start an operation. A still running older operation (e.g. after a page reload) is canceled first.
+        """
+        if not self._lock.acquire(blocking=False):
+            self._cancel.set()
+            self._lock.acquire()
+        self._cancel.clear()
+
+    def _end(self) -> None:
+        self._lock.release()
+
+    def _wait_for_card(self, exclude_uid: Optional[str] = None) -> Optional[CardConnection]:
+        """
+        Wait for a card. Also waits for the reader to be (re-)connected. Returns None when canceled.
+        :param exclude_uid: Ignore the card with this UID (used for batch mode: wait for the NEXT tag)
+        :return: The connection to the card
+        """
+        while not self._cancel.is_set():
+            reader: Optional[Reader] = self.reader
+            if reader is None:
                 time.sleep(0.5)
+                continue
+            connection: Optional[CardConnection] = None
+            try:
+                connection = reader.createConnection()
+                connection.connect()
+            except Exception:
+                _safe_disconnect(connection)
+                time.sleep(0.4)
+                continue
+            if exclude_uid:
+                uid = self._read_uid(connection)
+                if uid is None or uid == exclude_uid:
+                    _safe_disconnect(connection)
+                    time.sleep(0.4)
+                    continue
+            return connection
+        return None
 
-    def read_card(self, page_count: int = 0x2d) -> Optional[CardData]:
+    # ------------------------------------------------------------------ public API
+
+    def read_card(self, page_count: int = 0x2d) -> tuple[str, Optional[CardData]]:
         """
         Read data from card
         :param page_count: Number of pages on the card
-        :return: The data of the card on success else None
+        :return: (result code, card data)
         """
-        connection: CardConnection = self._wait_for_card()
-        if not connection:
-            return None
-        data: CardData = CardData(page_count)
-        for page in range(0, page_count):
-            d: bytes = self._read_page(connection, page)
-            if d is None:
-                print(f"[Error] Failed to read page {page}. Reading cancelled.")
-                time.sleep(3)
-                return None
-            else:
-                data.pages[page] = d
-        return data
+        self._begin()
+        try:
+            connection = self._wait_for_card()
+            if connection is None:
+                return RESULT_CANCELED, None
+            try:
+                data: CardData = CardData(page_count)
+                for page in range(0, page_count):
+                    d = self._read_page(connection, page)
+                    if d is None:
+                        print(f"[Error] Failed to read page {page}. Reading cancelled.")
+                        return RESULT_READ_FAILED, None
+                    data.pages[page] = d
+                return RESULT_OK, data
+            except Exception as e:
+                print(f"[Error] Reading failed: {e}")
+                return RESULT_READ_FAILED, None
+            finally:
+                _safe_disconnect(connection)
+        finally:
+            self._end()
 
-    def write_card(self, card_data: CardData, page_count: int = 0x2d) -> bool:
+    def write_card(self, card_data: CardData, page_count: int = 0x2d,
+                   exclude_uid: Optional[str] = None) -> tuple[str, Optional[str]]:
         """
-        Write data to card
+        Write data to card and verify it by reading it back
         :param card_data: Data to write
         :param page_count: Number of pages on the card
-        :return: Success state
+        :param exclude_uid: Skip the tag with this UID (batch mode)
+        :return: (result code, uid of the written tag)
         """
-        connection: CardConnection = self._wait_for_card()
-        if not connection:
-            return False
-        for page, page_data in enumerate(card_data.pages):
-            # Don't write to management data pages
-            if 0x03 < page < page_count - 5:
-                if not self._write_page(connection, page, page_data):
-                    return False
-        return True
+        self._begin()
+        try:
+            connection = self._wait_for_card(exclude_uid=exclude_uid)
+            if connection is None:
+                return RESULT_CANCELED, None
+            try:
+                uid = self._read_uid(connection)
+                # Don't write to management data pages
+                pages = [p for p in range(len(card_data.pages)) if 0x03 < p < page_count - 5]
+                for page in pages:
+                    if not self._write_page(connection, page, card_data.pages[page]):
+                        print(f"[Error] Failed to write page {page}")
+                        return RESULT_WRITE_FAILED, uid
+                # Verify
+                for page in pages:
+                    if self._read_page(connection, page) != bytes(card_data.pages[page]):
+                        print(f"[Error] Verification failed on page {page}")
+                        return RESULT_VERIFY_FAILED, uid
+                return RESULT_OK, uid
+            except Exception as e:
+                print(f"[Error] Writing failed: {e}")
+                return RESULT_WRITE_FAILED, None
+            finally:
+                _safe_disconnect(connection)
+        finally:
+            self._end()

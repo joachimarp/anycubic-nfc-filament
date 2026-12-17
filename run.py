@@ -1,7 +1,7 @@
-from anycubic_nfc_app.web_app import start_web_app
+from anycubic_nfc_app.desktop import main
 
 if __name__ == "__main__":
     """
-    App init point
+    App init point (opens the app window, use --browser for the web browser)
     """
-    start_web_app(8080)
+    main()

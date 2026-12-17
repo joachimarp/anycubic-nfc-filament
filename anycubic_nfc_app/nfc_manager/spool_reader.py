@@ -1,7 +1,7 @@
 import json
 from typing import Any, Optional
 
-from .nfc_reader import CardData, NFCReader
+from .nfc_reader import CardData, NFCReader, RESULT_OK, RESULT_READ_FAILED
 
 
 class SpoolData(CardData):
@@ -151,6 +151,8 @@ class SpoolData(CardData):
         :param page: Page in the data
         :param data: String to write
         """
+        # Only printable ASCII is safe on the tag (other characters used to crash the app)
+        data = "".join(c if 32 <= ord(c) < 127 else "?" for c in data)
         for i in range(min(len(data), 20)):
             self._write_byte(page + i // 4, i % 4, ord(data[i]))
 
@@ -322,7 +324,7 @@ class SpoolReader:
         """
         Cancel the waiting for a tag
         """
-        self.reader.waiting_for_tag = False
+        self.reader.cancel()
 
     @classmethod
     def get_available_filament_types(cls) -> list[str]:
@@ -332,41 +334,47 @@ class SpoolReader:
         """
         return SpoolData.get_available_filament_types()
 
-    def read_spool(self) -> Optional[dict[str, Any]]:
+    def read_spool(self) -> tuple[str, Optional[dict[str, Any]]]:
         """
         Wait for a spool, read it and return its data
-        :return: JSON data of the spool on success else None
+        :return: (result code, JSON data of the spool)
         """
-        card_data: Optional[CardData] = self.reader.read_card()
-        if not card_data:
-            return None
-        spool_data: SpoolData = SpoolData()
-        spool_data.pages = card_data.pages
-        return spool_data.get_spool_specs()
+        result, card_data = self.reader.read_card()
+        if result != RESULT_OK:
+            return result, None
+        try:
+            spool_data: SpoolData = SpoolData()
+            spool_data.pages = card_data.pages
+            return RESULT_OK, spool_data.get_spool_specs()
+        except Exception as e:
+            print(f"[Error] Could not interpret tag: {e}")
+            return RESULT_READ_FAILED, None
 
-    def read_spool_raw(self) -> tuple[Optional[str], Optional[str]]:
+    def read_spool_raw(self) -> tuple[str, Optional[str], Optional[str]]:
         """
         Wait for a spool, read it and return its raw data (+ interpretation if possible)
-        :return: Raw data of the nfc tag
+        :return: (result code, uid, raw data of the nfc tag)
         """
-        card_data: Optional[CardData] = self.reader.read_card()
-        if not card_data:
-            return None, None
+        result, card_data = self.reader.read_card()
+        if result != RESULT_OK:
+            return result, None, None
         raw_data: str = card_data.dump()
         try:
             spool_data: SpoolData = SpoolData()
             spool_data.pages = card_data.pages
             interpretation: str = json.dumps(spool_data.get_spool_specs(), indent=4)
-            return spool_data.read_uid(), f"{raw_data}\n\n{interpretation}"
-        except:
-            return 14*"0", raw_data
+            return RESULT_OK, spool_data.read_uid(), f"{raw_data}\n\n{interpretation}"
+        except Exception:
+            return RESULT_OK, 14 * "0", raw_data
 
-    def write_spool(self, spool_specs: dict[str, Any]) -> bool:
+    def write_spool(self, spool_specs: dict[str, Any],
+                    exclude_uid: Optional[str] = None) -> tuple[str, Optional[str]]:
         """
-        Wait for a spool and write the data
+        Wait for a spool, write the data and verify it
         :param spool_specs: JSON spool data
-        :return: Success state
+        :param exclude_uid: Skip the tag with this UID (batch mode)
+        :return: (result code, uid of the written tag)
         """
         spool_data: SpoolData = SpoolData()
         spool_data.set_spool_specs(spool_specs)
-        return self.reader.write_card(spool_data)
+        return self.reader.write_card(spool_data, exclude_uid=exclude_uid)
