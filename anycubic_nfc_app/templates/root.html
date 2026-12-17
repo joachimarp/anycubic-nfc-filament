@@ -207,14 +207,15 @@
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
             <h2 class="mb-0">Filament Library</h2>
             <div class="d-flex gap-2">
-                <input type="search" class="form-control" id="librarySearch" placeholder="Search name, type, note..."
-                       style="min-width: 260px;">
+                <input type="search" class="form-control" id="librarySearch" placeholder="Search: name, type, color, 500g, 230°, tag ID..."
+                       style="min-width: 320px;">
                 <button class="btn btn-outline-dark text-nowrap" type="button" onclick="exportLibrary()">Export CSV
                 </button>
             </div>
         </div>
         <p class="text-body-secondary">Every filament you write to or read from a tag is saved here automatically.
-            Identical filaments are combined into one entry. Click <b>Load</b> to put an entry into the form above.</p>
+            Identical filaments are combined into one entry. <b>Write tag</b> writes an entry directly to a tag,
+            <b>Load</b> puts it into the form above.</p>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0 library-table">
                 <thead>
@@ -226,7 +227,6 @@
                     <th>Bed</th>
                     <th>Weight</th>
                     <th title="Number of different tags">Tags</th>
-                    <th>Last used</th>
                     <th></th>
                 </tr>
                 </thead>
@@ -235,36 +235,6 @@
         </div>
         <p class="text-body-secondary mt-3 mb-0" id="libraryEmpty">No filaments yet. Write or read a tag and it
             shows up here.</p>
-    </div>
-
-    <div class="row align-items-md-stretch">
-        <div class="col-md-6 mb-2">
-            <div class="h-100 p-5 bg-info-subtle border rounded-3">
-                <h2>Help Researching</h2>
-                <p>Use this tool to create a dump of an original Anycubic spool tag to support the research for this
-                    app. The dump of one of the two spool sides is enough.</p>
-                <p>You can send me your dumps via email to <a
-                        href="mailto:anycubic-nfc-research@molodos.com?subject=Anycubic%20NFC%20Tag%20Research&body=Material%20(e.g.%20%22PLA%2B%22)%3A%0AColor%20(e.g.%20%22Pearl%20Black%22)%3A%0AAdditional%20information%3A%0A%0A(please%20don't%20forget%20to%20attach%20the%20dump%20file)">anycubic-nfc-research@molodos.com</a>.
-                    Please include details on which exact spool you scanned (material, color, etc.).</p>
-                <p>Thanks for your support!</p>
-                <button class="btn btn-outline-dark" type="button" onclick="createDump()">Create a Spool Dump</button>
-            </div>
-        </div>
-        <div class="col-md-6 mb-2">
-            <div class="h-100 p-5 bg-success-subtle border rounded-3 fs-5">
-                <h2>Required Hardware</h2>
-                <p>Buy the hardware via the affiliate links below to support this project without additional cost:</p>
-                <ul>
-                    <li>ACR122U NFC reader for reading and writing NFC tags. Get one
-                        <a href="https://amzn.to/4h24oZQ" target="_blank">here</a></li>
-                    <li>Two NTAG213 NFC tags are needed per spool. Get some
-                        <a href="https://amzn.to/4kzatQm" target="_blank">here</a></li>
-                    <li>(Optional) Reusable ACE Pro rings for cardboard spools with NFC sticker slot. Get the for free
-                        <a href="https://makerworld.com/en/models/1266132-universal-cardboard-spool-adapter-ring-v2-nfc#profileId-1291900"
-                           target="_blank">here</a></li>
-                </ul>
-            </div>
-        </div>
     </div>
 
     {% include 'components/foot.html' %}

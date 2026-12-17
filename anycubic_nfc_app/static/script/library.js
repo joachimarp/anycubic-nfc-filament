@@ -37,11 +37,29 @@ function button(text, style, onClick) {
     return b;
 }
 
+function searchText(entry) {
+    const d = entry.data;
+    const w = d.weight;
+    return [
+        entry.name, entry.note, d.type, d.manufacturer, d.color,
+        w + "g", w + " g", w >= 1000 ? (w / 1000) + "kg " + (w / 1000) + " kg" : "",
+        d.range_a.nozzle_min + "\u00b0", d.range_a.nozzle_max + "\u00b0",
+        d.range_a.nozzle_min + "-" + d.range_a.nozzle_max,
+        d.bed_min + "\u00b0", d.bed_max + "\u00b0",
+        entry.source === "scanned" ? "scanned gescannt" : "written geschrieben",
+        entry.uids.join(" ")
+    ].join(" ").toLowerCase();
+}
+
 function matchesSearch(entry, query) {
     if(!query) return true;
-    const d = entry.data;
-    const text = [entry.name, entry.note, d.type, d.manufacturer, d.color].join(" ").toLowerCase();
-    return query.toLowerCase().split(/\s+/).every((word) => text.includes(word));
+    const text = searchText(entry);
+    // Every word must match; numbers also match temperatures ("230" finds 215-230 \u00b0C)
+    return query.toLowerCase().split(/\s+/).every((word) => {
+        const w = word.replace(/\u00b0c?$/, "");
+        if(/^\d+$/.test(w) && entry.data.range_a.nozzle_min <= +w && +w <= entry.data.range_a.nozzle_max) return true;
+        return text.includes(word) || text.includes(w);
+    });
 }
 
 function renderLibrary() {
@@ -67,7 +85,9 @@ function renderLibrary() {
         name.appendChild(title);
         const sub = document.createElement("div");
         sub.className = "small text-body-secondary";
-        sub.textContent = (entry.source === "scanned" ? "Scanned" : "Written") + (entry.note ? " \u00b7 " + entry.note : "");
+        sub.textContent = (entry.source === "scanned" ? "Scanned" : "Written") + " \u00b7 " + formatDate(entry.updated) +
+            (entry.note ? " \u00b7 " + entry.note : "");
+        sub.title = "Last used: " + formatDateTime(entry.updated);
         name.appendChild(sub);
         cell(row, name, "library-name");
 
@@ -76,11 +96,13 @@ function renderLibrary() {
         cell(row, formatRange(d.bed_min, d.bed_max, "\u00b0C"));
         cell(row, formatWeight(d.weight));
         cell(row, String(entry.tag_count));
-        cell(row, formatDate(entry.updated)).title = formatDateTime(entry.updated);
 
         const actions = document.createElement("div");
         actions.className = "text-end";
-        actions.appendChild(button("Load", "btn-dark", () => loadLibraryEntry(entry)));
+        const write = button("Write tag", "btn-success", () => writeLibraryEntry(entry));
+        write.title = "Write this filament to a tag right away (batch mode applies if ticked)";
+        actions.appendChild(write);
+        actions.appendChild(button("Load", "btn-outline-dark", () => loadLibraryEntry(entry)));
         actions.appendChild(button("Edit", "btn-outline-dark", () => editLibraryEntry(entry)));
         actions.appendChild(button("Delete", "btn-outline-danger", () => deleteLibraryEntry(entry)));
         cell(row, actions, "text-end");
@@ -89,8 +111,8 @@ function renderLibrary() {
     document.getElementById("libraryEmpty").style.display = library.length ? "none" : "";
     if(library.length && !entries.length) {
         const row = document.createElement("tr");
-        const td = cell(row, "No entry matches your search.", "text-body-secondary");
-        td.colSpan = 9;
+        const td = cell(row, "No filament matches \u201c" + query + "\u201d.", "text-body-secondary");
+        td.colSpan = 8;
         body.appendChild(row);
     }
 }
@@ -114,6 +136,12 @@ function highlightLibraryEntry(id) {
 function loadLibraryEntry(entry) {
     loadFilamentData(entry.data);
     window.scrollTo({top: 0, behavior: "smooth"});
+}
+
+function writeLibraryEntry(entry) {
+    // Put the entry into the form (so the form shows what is being written), then write
+    loadFilamentData(entry.data);
+    writeTag();
 }
 
 function editLibraryEntry(entry) {
@@ -149,3 +177,4 @@ function exportLibrary() {
 }
 
 librarySearch.addEventListener("input", renderLibrary);
+librarySearch.addEventListener("keydown", (e) => { if(e.key === "Escape") { librarySearch.value = ""; renderLibrary(); } });
