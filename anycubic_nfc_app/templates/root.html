@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="de">
 <head>
     {% include 'components/head.html' %}
     <style id="optionalStyle">
@@ -13,61 +13,56 @@
 </head>
 
 <body id="body">
-<div class="container py-4">
+<div class="container-fluid py-4 px-4" style="max-width: 1320px;">
     <header class="pb-3 mb-4 border-bottom d-flex justify-content-between  justify-content-center">
         <span class="d-flex align-items-center text-body-emphasis">
             <img src="/static/images/favicon/favicon.ico" height="32">
             <span class="fs-4" style="margin-left: 16px;">Anycubic NFC</span>
         </span>
-        <span class="fs-5" style="align-content: end;"><span id="connectionDot"></span>NFC Reader <span
-                id="connectionState">Disconnected</span></span>
+        <span class="fs-5" style="align-content: end;"><span id="connectionDot"></span>NFC-Leser <span id="connectionState">nicht verbunden</span></span>
     </header>
 
     <div class="p-5 mb-4 bg-secondary-subtle border rounded-3">
         <div class="container-fluid py-5">
-            <h1 class="display-5 fw-bold">Configure Spool Data</h1>
-            <p class="col-md-8 fs-4">Use this tool to configure your spool data and write it to a NFC tag for a third
-                party spool in a ACE Pro compatible way.</p>
+            <h1 class="display-5 fw-bold">Spulendaten einstellen</h1>
+            <p class="col-md-8 fs-4">Stelle hier die Daten deiner Filamentspule ein und schreibe sie auf einen NFC-Tag, damit der ACE Pro auch Spulen anderer Hersteller erkennt.</p>
             <form id="spoolForm" class="fs-5">
                 <div class="row align-items-end mb-2">
                     <div class="col-sm-5 mb-3">
-                        <label for="userPreset" class="form-label">My Presets</label>
+                        <label for="userPreset" class="form-label">Meine Vorlagen</label>
                         <select class="form-select" id="userPreset" aria-describedby="userPresetHelp">
-                            <option value="" selected>(No saved preset)</option>
+                            <option value="" selected>(Keine Vorlage gespeichert)</option>
                         </select>
-                        <div id="userPresetHelp" class="form-text fs-6">Save your favourite filaments (type, color,
-                            temperatures, weight) and load them with one click
+                        <div id="userPresetHelp" class="form-text fs-6">Speichere deine Lieblingsfilamente (Typ, Farbe, Temperaturen, Gewicht) und lade sie mit einem Klick
                         </div>
                     </div>
                     <div class="col-sm-7 mb-3 pb-4">
-                        <button class="btn btn-outline-dark me-2" type="button" onclick="saveUserPreset()">Save current
-                            as preset
+                        <button class="btn btn-outline-dark me-2" type="button" onclick="saveUserPreset()">Als Vorlage speichern
                         </button>
                         <button class="btn btn-outline-danger" type="button" id="deletePresetBtn"
-                                onclick="deleteUserPreset()" disabled>Delete preset
+                                onclick="deleteUserPreset()" disabled>Vorlage löschen
                         </button>
                     </div>
                 </div>
                 <div class="row">
                     <div class="col-sm-3 mb-3">
-                        <label for="type" class="form-label">Filament Type</label>
+                        <label for="type" class="form-label">Filamenttyp</label>
                         <select class="form-select" id="type" name="type" aria-describedby="typeHelp" required>
-                            <option value="" selected disabled>(Select filament type)</option>
+                            <option value="" selected disabled>(Filamenttyp wählen)</option>
                             {% for type in filament_types %}
                             <option value="{{ type }}">{{ type }}</option>
                             {% endfor %}
                         </select>
-                        <div id="typeHelp" class="form-text fs-6">Changing the type will update the temperature and
-                            speed presets below
+                        <div id="typeHelp" class="form-text fs-6">Beim Wechsel des Typs werden Temperaturen und Geschwindigkeiten unten automatisch angepasst
                         </div>
                     </div>
                     <div class="col-sm-2 mb-3">
-                        <label class="form-label">Color</label>
+                        <label class="form-label">Farbe</label>
                         <div id="colorPicker"></div>
                         <input type="hidden" id="colorInput" name="color" required>
                     </div>
                     <div class="col-sm-3 mb-3">
-                        <label for="weight" class="form-label">Spool Weight</label>
+                        <label for="weight" class="form-label">Spulengewicht</label>
                         <select class="form-select" id="weight" name="weight">
                             <option value="250">250 g</option>
                             <option value="500">500 g</option>
@@ -80,99 +75,99 @@
                 </div>
                 <div class="row">
                     <div class="col-sm-6 mb-3">
-                        <label for="bedMin" class="form-label">Bed Temperature Range (°C)</label>
+                        <label for="bedMin" class="form-label">Betttemperatur (°C)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="bedMin" name="bedMin"
-                                       placeholder="Min bed temp" required>
+                                       placeholder="min." required>
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="bedMax" name="bedMax"
-                                       placeholder="Max bed temp" required>
+                                       placeholder="max." required>
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="row">
                     <div class="col-sm-6 mb-3 optional">
-                        <label for="speedMinA" class="form-label">Speed Range (mm/s)</label>
+                        <label for="speedMinA" class="form-label">Geschwindigkeit (mm/s)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMinA" name="speedMinA"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMaxA" name="speedMaxA"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                         </div>
                     </div>
                     <div class="col-sm-6 mb-3">
-                        <label for="nozzleMinA" class="form-label">Nozzle Temperature Range (°C)</label>
+                        <label for="nozzleMinA" class="form-label">Düsentemperatur (°C)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMinA" name="nozzleMinA"
-                                       placeholder="Min nozzle temp" required>
+                                       placeholder="min." required>
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMaxA" name="nozzleMaxA"
-                                       placeholder="Max nozzle temp" required>
+                                       placeholder="max." required>
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="row">
                     <div class="col-sm-6 mb-3 optional">
-                        <label for="speedMinB" class="form-label">Speed Range 2 (mm/s)</label>
+                        <label for="speedMinB" class="form-label">Geschwindigkeit 2 (mm/s)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMinB" name="speedMinB"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMaxB" name="speedMaxB"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                         </div>
                     </div>
                     <div class="col-sm-6 mb-3 optional">
-                        <label for="nozzleMinB" class="form-label">Nozzle Temperature Range 2 (°C)</label>
+                        <label for="nozzleMinB" class="form-label">Düsentemperatur 2 (°C)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMinB" name="nozzleMinB"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMaxB" name="nozzleMaxB"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="row">
                     <div class="col-sm-6 mb-3 optional">
-                        <label for="speedMinC" class="form-label">Speed Range 3 (mm/s)</label>
+                        <label for="speedMinC" class="form-label">Geschwindigkeit 3 (mm/s)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMinC" name="speedMinC"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="speedMaxC" name="speedMaxC"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                         </div>
                     </div>
                     <div class="col-sm-6 mb-3 optional">
-                        <label for="nozzleMinC" class="form-label">Nozzle Temperature Range 3 (°C)</label>
+                        <label for="nozzleMinC" class="form-label">Düsentemperatur 3 (°C)</label>
                         <div class="row">
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMinC" name="nozzleMinC"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                             <div class="col-sm-6">
                                 <input type="number" min="0" class="form-control" id="nozzleMaxC" name="nozzleMaxC"
-                                       placeholder="(Optional)">
+                                       placeholder="(optional)">
                             </div>
                         </div>
                     </div>
@@ -182,7 +177,7 @@
                         <input class="form-check-input" type="checkbox" value="" name="showOptional"
                                id="optionalFields">
                         <label class="form-check-label" for="optionalFields">
-                            Show advanced spool data fields (optional)
+                            Erweiterte Felder anzeigen (optional)
                         </label>
                     </div>
                 </div>
@@ -190,51 +185,46 @@
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" value="" id="batchMode">
                         <label class="form-check-label" for="batchMode">
-                            Batch mode: write the same data to several tags in a row (just lay one tag after another
-                            on the reader)
+                            Serienmodus: dieselben Daten auf mehrere Tags nacheinander schreiben (einfach einen Tag nach dem anderen auflegen)
                         </label>
                     </div>
                 </div>
-                <button class="btn btn-outline-dark btn-lg mt-2 me-2" type="button" onclick="readTag()">Read from NFC
-                    Tag
+                <button class="btn btn-outline-dark btn-lg mt-2 me-2" type="button" onclick="readTag()">Tag einlesen
                 </button>
-                <button class="btn btn-dark btn-lg mt-2" type="button" onclick="writeTag()">Write to NFC Tag</button>
+                <button class="btn btn-dark btn-lg mt-2" type="button" onclick="writeTag()">Tag beschreiben</button>
             </form>
         </div>
     </div>
 
     <div class="p-4 mb-4 border rounded-3 bg-body-tertiary" id="librarySection">
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-            <h2 class="mb-0">Filament Library</h2>
+            <h2 class="mb-0">Filament-Datenbank</h2>
             <div class="d-flex gap-2">
-                <input type="search" class="form-control" id="librarySearch" placeholder="Search: name, type, color, 500g, 230°, tag ID..."
+                <input type="search" class="form-control" id="librarySearch" placeholder="Suche: Name, Typ, Farbe, 500g, 230°, Tag-ID…"
                        style="min-width: 320px;">
-                <button class="btn btn-outline-dark text-nowrap" type="button" onclick="exportLibrary()">Export CSV
+                <button class="btn btn-outline-dark text-nowrap" type="button" onclick="exportLibrary()">Als CSV exportieren
                 </button>
             </div>
         </div>
-        <p class="text-body-secondary">Every filament you write to or read from a tag is saved here automatically.
-            Identical filaments are combined into one entry. <b>Write tag</b> writes an entry directly to a tag,
-            <b>Load</b> puts it into the form above.</p>
+        <p class="text-body-secondary">Jedes Filament, das du auf einen Tag schreibst oder von einem Tag einliest, wird hier automatisch gespeichert. Gleiche Filamente werden zu einem Eintrag zusammengefasst. <b>Schreiben</b> bringt einen Eintrag direkt auf einen Tag, <b>Laden</b> übernimmt ihn ins Formular oben.</p>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0 library-table">
                 <thead>
                 <tr>
                     <th></th>
                     <th>Name</th>
-                    <th>Type</th>
-                    <th>Nozzle</th>
-                    <th>Bed</th>
-                    <th>Weight</th>
-                    <th title="Number of different tags">Tags</th>
+                    <th>Typ</th>
+                    <th>Düse</th>
+                    <th>Bett</th>
+                    <th>Gewicht</th>
+                    <th title="Anzahl verschiedener Tags mit diesem Filament">Tags</th>
                     <th></th>
                 </tr>
                 </thead>
                 <tbody id="libraryBody"></tbody>
             </table>
         </div>
-        <p class="text-body-secondary mt-3 mb-0" id="libraryEmpty">No filaments yet. Write or read a tag and it
-            shows up here.</p>
+        <p class="text-body-secondary mt-3 mb-0" id="libraryEmpty">Noch keine Filamente. Sobald du einen Tag beschreibst oder einliest, erscheint er hier.</p>
     </div>
 
     {% include 'components/foot.html' %}
@@ -255,12 +245,11 @@
         <img id="nfcImage" src="/static/images/nfc.png" style="width: 125px; height: 125px;">
         <div id="nfcSuccessIcon" class="nfc-success" style="display: none;">&#10003;</div>
         <div class="nfc-text">
-            <h2 id="nfcTitle">Waiting for NFC Tag...</h2>
-            <p class="fs-5" id="nfcHint">Please lay the NFC tag on the scanner. Make sure to not move it away until
-                this prompt closes automatically.</p>
+            <h2 id="nfcTitle">Warte auf NFC-Tag…</h2>
+            <p class="fs-5" id="nfcHint">Bitte lege den NFC-Tag auf den Leser und lass ihn liegen, bis sich dieses Fenster von selbst schließt.</p>
             <p class="fs-5 fw-bold text-success" id="nfcBatchInfo" style="display: none"></p>
             <p class="fs-6 nfc-error" id="nfcError" style="display: none"></p>
-            <button class="btn btn-outline-dark" type="button" id="nfcCancelBtn" onclick="cancelNFC()">Cancel</button>
+            <button class="btn btn-outline-dark" type="button" id="nfcCancelBtn" onclick="cancelNFC()">Abbrechen</button>
         </div>
     </div>
 </div>

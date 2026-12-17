@@ -94,7 +94,7 @@ function updateUserPresets(presetsFromServer) {
     userPresetSelector.innerHTML = "";
     const empty = document.createElement("option");
     empty.value = "";
-    empty.textContent = Object.keys(userPresets).length ? "(Select a saved preset)" : "(No saved preset)";
+    empty.textContent = Object.keys(userPresets).length ? "(Vorlage wählen)" : "(Keine Vorlage gespeichert)";
     userPresetSelector.appendChild(empty);
     Object.keys(userPresets).sort((a, b) => a.localeCompare(b)).forEach((name) => {
         const option = document.createElement("option");
@@ -108,20 +108,20 @@ function updateUserPresets(presetsFromServer) {
 
 function saveUserPreset() {
     if(!typeSelector.value) {
-        alert("Please select a filament type first.");
+        alert("Bitte zuerst einen Filamenttyp wählen.");
         return;
     }
     const suggestion = userPresetSelector.value || typeSelector.value;
-    const name = (prompt("Name for this preset (e.g. \"Sunlu PETG Black\"):", suggestion) || "").trim();
+    const name = (prompt("Name der Vorlage (z. B. \"Sunlu PETG Schwarz\"):", suggestion) || "").trim();
     if(!name) return;
-    if(name in userPresets && !confirm("A preset called \"" + name + "\" already exists. Overwrite it?")) return;
+    if(name in userPresets && !confirm("Eine Vorlage \"" + name + "\" gibt es schon. Überschreiben?")) return;
     socket.emit("save_preset", {"name": name, "data": getFilamentData()});
     userPresetSelector.dataset.pending = name;
 }
 
 function deleteUserPreset() {
     const name = userPresetSelector.value;
-    if(!name || !confirm("Delete the preset \"" + name + "\"?")) return;
+    if(!name || !confirm("Vorlage \"" + name + "\" löschen?")) return;
     socket.emit("delete_preset", {"name": name});
 }
 

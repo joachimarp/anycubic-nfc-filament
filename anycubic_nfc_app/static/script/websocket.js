@@ -8,10 +8,9 @@ var lastUid = null;
 var batchData = null;
 
 const ERROR_TEXTS = {
-    "read_failed": "Reading failed. Please remove the tag, wait for the scanner light to turn red and try again.",
-    "write_failed": "Writing failed. Please remove the tag, wait for the scanner light to turn red and lay it on again.",
-    "verify_failed": "The tag was written, but the check afterwards found wrong data (was the tag moved?). " +
-        "Keep the tag on the reader, it will be written again."
+    "read_failed": "Einlesen fehlgeschlagen. Bitte den Tag abnehmen, warten bis das Licht am Leser rot ist, und erneut auflegen.",
+    "write_failed": "Schreiben fehlgeschlagen. Bitte den Tag abnehmen, warten bis das Licht am Leser rot ist, und erneut auflegen.",
+    "verify_failed": "Der Tag wurde beschrieben, aber die Prüfung danach hat falsche Daten gefunden (wurde der Tag bewegt?). " + "Lass den Tag liegen, er wird noch einmal beschrieben."
 };
 
 function downloadTextFile(filename, content) {
@@ -28,10 +27,10 @@ function downloadTextFile(filename, content) {
 function updateConnectionState(connected) {
     if(connected) {
         document.getElementById("connectionDotStyle").innerHTML = "";
-        document.getElementById("connectionState").innerHTML = "Connected";
+        document.getElementById("connectionState").innerHTML = "verbunden";
     } else {
         document.getElementById("connectionDotStyle").innerHTML = "#connectionDot {background-color: #ed143d;}";
-        document.getElementById("connectionState").innerHTML = "Disconnected";
+        document.getElementById("connectionState").innerHTML = "nicht verbunden";
     }
 }
 
@@ -62,26 +61,24 @@ function updateNFCOverlay(state, errorText = null) {
 
     const batchInfo = document.getElementById("nfcBatchInfo");
     if(currentOp === "write" && batchData && batchCount > 0) {
-        batchInfo.innerText = batchCount + (batchCount === 1 ? " tag" : " tags") + " written successfully \u2713";
+        batchInfo.innerText = batchCount + (batchCount === 1 ? " Tag" : " Tags") + " erfolgreich beschrieben \u2713";
         showElement("nfcBatchInfo", true);
     } else {
         showElement("nfcBatchInfo", false);
     }
 
     if(state === "success") {
-        document.getElementById("nfcTitle").innerText = "Tag written successfully";
-        document.getElementById("nfcHint").innerText = "The data was written and checked. You can remove the tag.";
+        document.getElementById("nfcTitle").innerText = "Tag erfolgreich beschrieben";
+        document.getElementById("nfcHint").innerText = "Die Daten wurden geschrieben und geprüft. Du kannst den Tag abnehmen.";
     } else if(currentOp === "write" && batchData && batchCount > 0) {
-        document.getElementById("nfcTitle").innerText = "Next tag, please";
-        document.getElementById("nfcHint").innerText = "Remove the tag and lay the next one on the scanner. " +
-            "Press \u201cDone\u201d when you are finished.";
+        document.getElementById("nfcTitle").innerText = "Nächster Tag, bitte";
+        document.getElementById("nfcHint").innerText = "Nimm den Tag ab und leg den nächsten auf den Leser. " + "Klicke auf \u201eFertig\u201c, wenn du alle beschrieben hast.";
     } else {
-        document.getElementById("nfcTitle").innerText = "Waiting for NFC Tag...";
-        document.getElementById("nfcHint").innerText = "Please lay the NFC tag on the scanner. Make sure to not " +
-            "move it away until this prompt closes automatically.";
+        document.getElementById("nfcTitle").innerText = "Warte auf NFC-Tag\u2026";
+        document.getElementById("nfcHint").innerText = "Bitte lege den NFC-Tag auf den Leser und lass ihn liegen, " + "bis sich dieses Fenster von selbst schließt.";
     }
     document.getElementById("nfcCancelBtn").innerText =
-        (currentOp === "write" && batchData && batchCount > 0) ? "Done" : "Cancel";
+        (currentOp === "write" && batchData && batchCount > 0) ? "Fertig" : "Abbrechen";
     showElement("nfcCancelBtn", state !== "success");
 }
 

@@ -46,7 +46,7 @@ function searchText(entry) {
         d.range_a.nozzle_min + "\u00b0", d.range_a.nozzle_max + "\u00b0",
         d.range_a.nozzle_min + "-" + d.range_a.nozzle_max,
         d.bed_min + "\u00b0", d.bed_max + "\u00b0",
-        entry.source === "scanned" ? "scanned gescannt" : "written geschrieben",
+        entry.source === "scanned" ? "scanned gescannt eingelesen" : "written geschrieben",
         entry.uids.join(" ")
     ].join(" ").toLowerCase();
 }
@@ -75,7 +75,7 @@ function renderLibrary() {
         const swatch = document.createElement("span");
         swatch.className = "library-swatch";
         swatch.style.backgroundColor = d.color || "transparent";
-        swatch.title = d.color || "no color";
+        swatch.title = d.color || "keine Farbe";
         cell(row, swatch);
 
         const name = document.createElement("div");
@@ -85,9 +85,9 @@ function renderLibrary() {
         name.appendChild(title);
         const sub = document.createElement("div");
         sub.className = "small text-body-secondary";
-        sub.textContent = (entry.source === "scanned" ? "Scanned" : "Written") + " \u00b7 " + formatDate(entry.updated) +
+        sub.textContent = (entry.source === "scanned" ? "Eingelesen" : "Geschrieben") + " \u00b7 " + formatDate(entry.updated) +
             (entry.note ? " \u00b7 " + entry.note : "");
-        sub.title = "Last used: " + formatDateTime(entry.updated);
+        sub.title = "Zuletzt verwendet: " + formatDateTime(entry.updated);
         name.appendChild(sub);
         cell(row, name, "library-name");
 
@@ -99,19 +99,19 @@ function renderLibrary() {
 
         const actions = document.createElement("div");
         actions.className = "text-end";
-        const write = button("Write tag", "btn-success", () => writeLibraryEntry(entry));
-        write.title = "Write this filament to a tag right away (batch mode applies if ticked)";
+        const write = button("Schreiben", "btn-success", () => writeLibraryEntry(entry));
+        write.title = "Dieses Filament sofort auf einen Tag schreiben (Serienmodus gilt, falls angehakt)";
         actions.appendChild(write);
-        actions.appendChild(button("Load", "btn-outline-dark", () => loadLibraryEntry(entry)));
-        actions.appendChild(button("Edit", "btn-outline-dark", () => editLibraryEntry(entry)));
-        actions.appendChild(button("Delete", "btn-outline-danger", () => deleteLibraryEntry(entry)));
+        actions.appendChild(button("Laden", "btn-outline-dark", () => loadLibraryEntry(entry)));
+        actions.appendChild(button("Ändern", "btn-outline-dark", () => editLibraryEntry(entry)));
+        actions.appendChild(button("Löschen", "btn-outline-danger", () => deleteLibraryEntry(entry)));
         cell(row, actions, "text-end");
         body.appendChild(row);
     });
     document.getElementById("libraryEmpty").style.display = library.length ? "none" : "";
     if(library.length && !entries.length) {
         const row = document.createElement("tr");
-        const td = cell(row, "No filament matches \u201c" + query + "\u201d.", "text-body-secondary");
+        const td = cell(row, "Kein Filament passt zu \u201e" + query + "\u201c.", "text-body-secondary");
         td.colSpan = 8;
         body.appendChild(row);
     }
@@ -145,15 +145,15 @@ function writeLibraryEntry(entry) {
 }
 
 function editLibraryEntry(entry) {
-    const name = prompt("Name for this filament (e.g. \"Sunlu PETG Black\"):", entry.name);
+    const name = prompt("Name für dieses Filament (z. B. \"Sunlu PETG Schwarz\"):", entry.name);
     if(name === null) return;
-    const note = prompt("Note (optional, e.g. shop, price, remaining amount):", entry.note || "");
+    const note = prompt("Notiz (optional, z. B. Shop, Preis, Restmenge):", entry.note || "");
     if(note === null) return;
     socket.emit("library_update", {"id": entry.id, "name": name, "note": note});
 }
 
 function deleteLibraryEntry(entry) {
-    if(!confirm("Remove \"" + entry.name + "\" from the library? (The tags themselves are not changed.)")) return;
+    if(!confirm("\"" + entry.name + "\" aus der Datenbank entfernen? (Die Tags selbst bleiben unverändert.)")) return;
     socket.emit("library_delete", {"id": entry.id});
 }
 
@@ -163,17 +163,16 @@ function csvValue(value) {
 }
 
 function exportLibrary() {
-    const header = ["Name", "Note", "Type", "Manufacturer", "Color", "Nozzle min", "Nozzle max", "Bed min", "Bed max",
-        "Weight (g)", "Tags", "Tag UIDs", "Source", "Created", "Last used"];
+    const header = ["Name", "Notiz", "Typ", "Hersteller", "Farbe", "Düse min", "Düse max", "Bett min", "Bett max", "Gewicht (g)", "Tags", "Tag-IDs", "Quelle", "Erstellt", "Zuletzt verwendet"];
     const lines = [header.join(";")];
     library.forEach((e) => {
         const d = e.data;
         lines.push([e.name, e.note, d.type, d.manufacturer, d.color, d.range_a.nozzle_min, d.range_a.nozzle_max,
-            d.bed_min, d.bed_max, d.weight, e.tag_count, e.uids.join(" "), e.source,
+            d.bed_min, d.bed_max, d.weight, e.tag_count, e.uids.join(" "), e.source === "scanned" ? "eingelesen" : "geschrieben",
             formatDateTime(e.created), formatDateTime(e.updated)].map(csvValue).join(";"));
     });
     // BOM so that Excel opens umlauts correctly
-    downloadTextFile("filament-library.csv", "\ufeff" + lines.join("\r\n"));
+    downloadTextFile("filament-datenbank.csv", "\ufeff" + lines.join("\r\n"));
 }
 
 librarySearch.addEventListener("input", renderLibrary);
