@@ -200,6 +200,7 @@ def root():
     return render_template("root.html", filament_presets=filament_presets,
                            user_presets=load_user_presets(),
                            library=library.list_all(),
+                           manufacturers=library.manufacturers(),
                            filament_types=SpoolReader.get_available_filament_types())
 
 
@@ -251,7 +252,7 @@ def library_update(payload: dict[str, Any]):
     Rename an entry or change its note
     """
     try:
-        library.update(int(payload.get("id")), payload.get("name"), payload.get("note"))
+        library.update(int(payload.get("id")), payload.get("name"), payload.get("note"), payload.get("manufacturer"))
     except (TypeError, ValueError):
         pass
     _send_library(request.sid)
@@ -298,10 +299,19 @@ def _read_tag_async(socket_id):
     }
     if spool_data:
         result["data"] = spool_data
+        # What is on the tag ("AC" for Anycubic tags and for tags written without manufacturer)
+        tag_manufacturer = spool_data.get("manufacturer", "")
+        spool_data["manufacturer_on_tag"] = tag_manufacturer.upper() != library.ANYCUBIC_CODE
         try:
-            result["library_id"] = library.record(spool_data, spool_data.get("uid"), "scanned")
+            entry_id = library.record(spool_data, spool_data.get("uid"), "scanned")
+            result["library_id"] = entry_id
+            entry = library.get(entry_id)
+            # The library knows the manufacturer even if it isn't on the tag
+            spool_data["manufacturer"] = entry["manufacturer"] if entry else \
+                library.tag_manufacturer_to_name(tag_manufacturer)
         except Exception as e:
             print(f"[Error] Library: {e}")
+            spool_data["manufacturer"] = library.tag_manufacturer_to_name(tag_manufacturer)
     socketio.emit("read_done", result, to=socket_id)
     if spool_data:
         _send_library(socket_id)
@@ -319,6 +329,12 @@ def _prepare_tag_data(tag_data: dict[str, Any]) -> dict[str, Any]:
     if weight not in ALLOWED_WEIGHTS:
         weight = 1000
     tag_data["weight"] = weight
+    # Manufacturer: always kept in the library; on the tag only if wanted, otherwise "AC" like original tags
+    manufacturer = library.clean_manufacturer(tag_data.get("manufacturer"))
+    on_tag = bool(tag_data.pop("manufacturer_on_tag", False))
+    tag_data["library_manufacturer"] = manufacturer
+    tag_data["manufacturer"] = manufacturer if (on_tag and manufacturer and manufacturer.lower() != "anycubic") \
+        else library.ANYCUBIC_CODE
     tag_data["diameter"] = 1.75
     tag_data["length"] = round(330 * weight / 1000)
     return tag_data
@@ -351,7 +367,7 @@ def _write_tag_async(tag_data: dict[str, Any], exclude_uid: Optional[str], socke
     library_id = None
     if code == RESULT_OK:
         try:
-            library_id = library.record(tag_data, uid, "written")
+            library_id = library.record(tag_data, uid, "written", manufacturer=tag_data.get("library_manufacturer", ""))
         except Exception as e:
             print(f"[Error] Library: {e}")
     socketio.emit("write_done", {

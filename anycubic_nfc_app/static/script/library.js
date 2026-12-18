@@ -41,7 +41,7 @@ function searchText(entry) {
     const d = entry.data;
     const w = d.weight;
     return [
-        entry.name, entry.note, d.type, d.manufacturer, d.color,
+        entry.name, entry.note, d.type, entry.manufacturer, d.color,
         w + "g", w + " g", w >= 1000 ? (w / 1000) + "kg " + (w / 1000) + " kg" : "",
         d.range_a.nozzle_min + "\u00b0", d.range_a.nozzle_max + "\u00b0",
         d.range_a.nozzle_min + "-" + d.range_a.nozzle_max,
@@ -91,6 +91,7 @@ function renderLibrary() {
         name.appendChild(sub);
         cell(row, name, "library-name");
 
+        cell(row, entry.manufacturer || "\u2013");
         cell(row, d.type);
         cell(row, formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C"));
         cell(row, formatRange(d.bed_min, d.bed_max, "\u00b0C"));
@@ -112,14 +113,34 @@ function renderLibrary() {
     if(library.length && !entries.length) {
         const row = document.createElement("tr");
         const td = cell(row, "Kein Filament passt zu \u201e" + query + "\u201c.", "text-body-secondary");
-        td.colSpan = 8;
+        td.colSpan = 9;
         body.appendChild(row);
     }
+}
+
+// Suggestions for the manufacturer field: well-known brands plus everything in the library
+const KNOWN_MANUFACTURERS = ["3DJake", "Anycubic", "Bambu Lab", "Creality", "Das Filament", "Elegoo", "Eryone", "eSun",
+    "Extrudr", "Fiberlogy", "Geeetech", "Jayo", "Kingroon", "Overture", "Polymaker", "Prusament", "Sakata 3D",
+    "Sunlu", "Tinmorry", "ZIRO"];
+
+function updateManufacturerList() {
+    const names = new Map();
+    KNOWN_MANUFACTURERS.concat(library.map((e) => e.manufacturer)).forEach((m) => {
+        if(m && !names.has(m.toLowerCase())) names.set(m.toLowerCase(), m);
+    });
+    const list = document.getElementById("manufacturerList");
+    list.innerHTML = "";
+    Array.from(names.values()).sort((a, b) => a.localeCompare(b, "de")).forEach((m) => {
+        const option = document.createElement("option");
+        option.value = m;
+        list.appendChild(option);
+    });
 }
 
 function updateLibrary(entries) {
     library = entries || [];
     renderLibrary();
+    updateManufacturerList();
 }
 
 function highlightLibraryEntry(id) {
@@ -134,22 +155,24 @@ function highlightLibraryEntry(id) {
 }
 
 function loadLibraryEntry(entry) {
-    loadFilamentData(entry.data);
+    loadFilamentData(Object.assign({}, entry.data, {"manufacturer": entry.manufacturer}));
     window.scrollTo({top: 0, behavior: "smooth"});
 }
 
 function writeLibraryEntry(entry) {
     // Put the entry into the form (so the form shows what is being written), then write
-    loadFilamentData(entry.data);
+    loadFilamentData(Object.assign({}, entry.data, {"manufacturer": entry.manufacturer}));
     writeTag();
 }
 
 function editLibraryEntry(entry) {
     const name = prompt("Name für dieses Filament (z. B. \"Sunlu PETG Schwarz\"):", entry.name);
     if(name === null) return;
+    const manufacturer = prompt("Hersteller:", entry.manufacturer || "");
+    if(manufacturer === null) return;
     const note = prompt("Notiz (optional, z. B. Shop, Preis, Restmenge):", entry.note || "");
     if(note === null) return;
-    socket.emit("library_update", {"id": entry.id, "name": name, "note": note});
+    socket.emit("library_update", {"id": entry.id, "name": name, "manufacturer": manufacturer, "note": note});
 }
 
 function deleteLibraryEntry(entry) {

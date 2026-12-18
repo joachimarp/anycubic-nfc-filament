@@ -33,7 +33,7 @@
                         <select class="form-select" id="userPreset" aria-describedby="userPresetHelp">
                             <option value="" selected>(Keine Vorlage gespeichert)</option>
                         </select>
-                        <div id="userPresetHelp" class="form-text fs-6">Speichere deine Lieblingsfilamente (Typ, Farbe, Temperaturen, Gewicht) und lade sie mit einem Klick
+                        <div id="userPresetHelp" class="form-text fs-6">Speichere deine Lieblingsfilamente (Hersteller, Typ, Farbe, Temperaturen, Gewicht) und lade sie mit einem Klick
                         </div>
                     </div>
                     <div class="col-sm-7 mb-3 pb-4">
@@ -42,6 +42,24 @@
                         <button class="btn btn-outline-danger" type="button" id="deletePresetBtn"
                                 onclick="deleteUserPreset()" disabled>Vorlage löschen
                         </button>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-sm-5 mb-3">
+                        <label for="manufacturer" class="form-label">Hersteller</label>
+                        <input type="text" class="form-control" id="manufacturer" name="manufacturer" maxlength="40"
+                               list="manufacturerList" placeholder="z. B. Sunlu, Elegoo, Bambu Lab" autocomplete="off">
+                        <datalist id="manufacturerList"></datalist>
+                    </div>
+                    <div class="col-sm-7 mb-3 d-flex align-items-end">
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" value="" id="manufacturerOnTag">
+                            <label class="form-check-label" for="manufacturerOnTag">
+                                Hersteller auch auf den Tag schreiben
+                                <span class="form-text fs-6 d-block mt-0">Standard: aus. Original-Tags enthalten nur
+                                    „AC“, ob der ACE Pro anderes anzeigt, ist nicht bekannt. Max. 20 Zeichen.</span>
+                            </label>
+                        </div>
                     </div>
                 </div>
                 <div class="row">
@@ -200,7 +218,7 @@
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
             <h2 class="mb-0">Filament-Datenbank</h2>
             <div class="d-flex gap-2">
-                <input type="search" class="form-control" id="librarySearch" placeholder="Suche: Name, Typ, Farbe, 500g, 230°, Tag-ID…"
+                <input type="search" class="form-control" id="librarySearch" placeholder="Suche: Name, Hersteller, Typ, 500g, 230°…"
                        style="min-width: 320px;">
                 <button class="btn btn-outline-dark text-nowrap" type="button" onclick="exportLibrary()">Als CSV exportieren
                 </button>
@@ -213,6 +231,7 @@
                 <tr>
                     <th></th>
                     <th>Name</th>
+                    <th>Hersteller</th>
                     <th>Typ</th>
                     <th>Düse</th>
                     <th>Bett</th>

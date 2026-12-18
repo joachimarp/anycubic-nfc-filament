@@ -1,6 +1,9 @@
 """
 Filament library: every filament that is written to or scanned from a tag is stored here (SQLite).
-Identical filaments (same type, color, temperatures, weight, ...) end up in one entry; the tag UIDs are collected.
+
+An entry is identified by its manufacturer plus the tag data (type, color, temperatures, weight, ...).
+The tag UIDs are collected per entry, so a scanned tag is recognized again even if the manufacturer
+was only stored here and not on the tag.
 """
 import hashlib
 import json
@@ -14,34 +17,15 @@ from .paths import user_data_dir
 DB_FILE = user_data_dir() / "filaments.db"
 _lock = threading.Lock()
 
+# Original Anycubic tags carry "AC" as manufacturer
+ANYCUBIC_CODE = "AC"
+ANYCUBIC_NAME = "Anycubic"
+
 
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
     return conn
-
-
-def _init() -> None:
-    with _lock, _connect() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS filaments (
-                id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                fingerprint TEXT UNIQUE NOT NULL,
-                name        TEXT NOT NULL,
-                note        TEXT NOT NULL DEFAULT '',
-                data        TEXT NOT NULL,
-                source      TEXT NOT NULL,
-                uids        TEXT NOT NULL DEFAULT '[]',
-                created     REAL NOT NULL,
-                updated     REAL NOT NULL
-            )""")
-
-
-def _range(r: Optional[dict[str, Any]]) -> Optional[dict[str, int]]:
-    if not isinstance(r, dict):
-        return None
-    clean = {k: int(r.get(k, 0) or 0) for k in ("speed_min", "speed_max", "nozzle_min", "nozzle_max")}
-    return clean if any(clean.values()) else None
 
 
 def _tag_text(value: Any, default: str = "") -> str:
@@ -53,13 +37,31 @@ def _tag_text(value: Any, default: str = "") -> str:
     return text or default
 
 
+def clean_manufacturer(value: Any) -> str:
+    return " ".join(str(value or "").split())[:40]
+
+
+def tag_manufacturer_to_name(value: Any) -> str:
+    """
+    Manufacturer read from a tag -> name for the library ("AC" -> "Anycubic")
+    """
+    text = clean_manufacturer(value)
+    return ANYCUBIC_NAME if text.upper() == ANYCUBIC_CODE else text
+
+
+def _range(r: Optional[dict[str, Any]]) -> Optional[dict[str, int]]:
+    if not isinstance(r, dict):
+        return None
+    clean = {k: int(r.get(k, 0) or 0) for k in ("speed_min", "speed_max", "nozzle_min", "nozzle_max")}
+    return clean if any(clean.values()) else None
+
+
 def normalize(spec: dict[str, Any]) -> dict[str, Any]:
     """
-    Reduce spool data to what describes the filament (no uid, no raw research data)
+    Reduce spool data to what describes the filament on the tag (no uid, no raw research data)
     """
     data: dict[str, Any] = {
         "type": _tag_text(spec.get("type")),
-        "manufacturer": _tag_text(spec.get("manufacturer"), "AC"),
         "color": str(spec.get("color", "") or "").lower(),
         "bed_min": int(spec.get("bed_min", 0) or 0),
         "bed_max": int(spec.get("bed_max", 0) or 0),
@@ -73,17 +75,81 @@ def normalize(spec: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def _fingerprint(data: dict[str, Any]) -> str:
-    return hashlib.sha1(json.dumps(data, sort_keys=True).encode()).hexdigest()
+def _fingerprint(data: dict[str, Any], manufacturer: str) -> str:
+    key = dict(data)
+    key.pop("manufacturer", None)
+    key["_manufacturer"] = manufacturer.lower()
+    return hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()
+
+
+def _default_name(manufacturer: str, data: dict[str, Any]) -> str:
+    return f"{manufacturer} {data['type']}".strip()
+
+
+def _init() -> None:
+    with _lock, _connect() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS filaments (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                fingerprint  TEXT UNIQUE NOT NULL,
+                name         TEXT NOT NULL,
+                note         TEXT NOT NULL DEFAULT '',
+                data         TEXT NOT NULL,
+                source       TEXT NOT NULL,
+                uids         TEXT NOT NULL DEFAULT '[]',
+                created      REAL NOT NULL,
+                updated      REAL NOT NULL,
+                manufacturer TEXT NOT NULL DEFAULT ''
+            )""")
+        columns = [r["name"] for r in conn.execute("PRAGMA table_info(filaments)")]
+        if "manufacturer" not in columns:
+            # Upgrade from the version without manufacturer column
+            conn.execute("ALTER TABLE filaments ADD COLUMN manufacturer TEXT NOT NULL DEFAULT ''")
+            for row in conn.execute("SELECT * FROM filaments").fetchall():
+                data = json.loads(row["data"])
+                tag_mfr = data.pop("manufacturer", ANYCUBIC_CODE)
+                if tag_mfr.upper() == ANYCUBIC_CODE:
+                    manufacturer = ANYCUBIC_NAME if row["source"] == "scanned" else ""
+                else:
+                    manufacturer = tag_mfr
+                conn.execute("UPDATE filaments SET manufacturer = ?, data = ?, fingerprint = ? WHERE id = ?",
+                             (manufacturer, json.dumps(data), "migrating-" + str(row["id"]), row["id"]))
+            for row in conn.execute("SELECT * FROM filaments ORDER BY updated DESC").fetchall():
+                _store_fingerprint(conn, row["id"], json.loads(row["data"]), row["manufacturer"])
+
+
+def _store_fingerprint(conn: sqlite3.Connection, entry_id: int, data: dict[str, Any], manufacturer: str) -> int:
+    """
+    Set the fingerprint of an entry. If another entry already has it, both are merged.
+    :return: id of the remaining entry
+    """
+    fp = _fingerprint(data, manufacturer)
+    other = conn.execute("SELECT * FROM filaments WHERE fingerprint = ? AND id != ?", (fp, entry_id)).fetchone()
+    if other is None:
+        conn.execute("UPDATE filaments SET fingerprint = ? WHERE id = ?", (fp, entry_id))
+        return entry_id
+    me = conn.execute("SELECT * FROM filaments WHERE id = ?", (entry_id,)).fetchone()
+    uids = json.loads(other["uids"])
+    for uid in json.loads(me["uids"]):
+        if uid not in uids:
+            uids.append(uid)
+    note = other["note"] or me["note"]
+    conn.execute("UPDATE filaments SET uids = ?, note = ?, updated = ? WHERE id = ?",
+                 (json.dumps(uids), note, max(other["updated"], me["updated"]), other["id"]))
+    conn.execute("DELETE FROM filaments WHERE id = ?", (entry_id,))
+    return other["id"]
 
 
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     uids = json.loads(row["uids"])
+    data = json.loads(row["data"])
+    data["manufacturer"] = row["manufacturer"]
     return {
         "id": row["id"],
         "name": row["name"],
+        "manufacturer": row["manufacturer"],
         "note": row["note"],
-        "data": json.loads(row["data"]),
+        "data": data,
         "source": row["source"],
         "uids": uids,
         "tag_count": len(uids),
@@ -92,17 +158,41 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def record(spec: dict[str, Any], uid: Optional[str], source: str) -> Optional[int]:
+def _remove_uid_elsewhere(conn: sqlite3.Connection, uid: Optional[str], keep_id: int) -> None:
+    """
+    A tag holds only one filament: when it is rewritten, it no longer belongs to the old entry
+    """
+    if not uid:
+        return
+    for row in conn.execute("SELECT id, uids FROM filaments WHERE id != ?", (keep_id,)).fetchall():
+        uids = json.loads(row["uids"])
+        if uid in uids:
+            uids.remove(uid)
+            conn.execute("UPDATE filaments SET uids = ? WHERE id = ?", (json.dumps(uids), row["id"]))
+
+
+def record(spec: dict[str, Any], uid: Optional[str], source: str,
+           manufacturer: Optional[str] = None) -> Optional[int]:
     """
     Store a written ("written") or scanned ("scanned") filament. Returns the entry id.
+    :param manufacturer: Manufacturer for the library. None: take it from the tag data ("AC" -> Anycubic)
     Empty or unusable tags are ignored.
     """
     data = normalize(spec)
     if not data["type"] or data["range_a"]["nozzle_max"] <= 0:
         return None
-    fp = _fingerprint(data)
     now = time.time()
     with _lock, _connect() as conn:
+        # A scanned tag we already know: return its entry (it may carry a manufacturer that isn't on the tag)
+        if source == "scanned" and uid:
+            for row in conn.execute("SELECT * FROM filaments").fetchall():
+                if uid in json.loads(row["uids"]) and normalize(json.loads(row["data"])) == data:
+                    conn.execute("UPDATE filaments SET updated = ? WHERE id = ?", (now, row["id"]))
+                    return row["id"]
+        if manufacturer is None:
+            manufacturer = tag_manufacturer_to_name(spec.get("manufacturer"))
+        manufacturer = clean_manufacturer(manufacturer)
+        fp = _fingerprint(data, manufacturer)
         row = conn.execute("SELECT * FROM filaments WHERE fingerprint = ?", (fp,)).fetchone()
         if row:
             uids = json.loads(row["uids"])
@@ -110,21 +200,24 @@ def record(spec: dict[str, Any], uid: Optional[str], source: str) -> Optional[in
                 uids.append(uid)
             conn.execute("UPDATE filaments SET uids = ?, updated = ? WHERE id = ?",
                          (json.dumps(uids), now, row["id"]))
-            return row["id"]
-        name = data["type"] if data["manufacturer"] in ("", "AC") else f"{data['manufacturer']} {data['type']}"
-        cur = conn.execute(
-            "INSERT INTO filaments (fingerprint, name, data, source, uids, created, updated) VALUES (?,?,?,?,?,?,?)",
-            (fp, name, json.dumps(data), source, json.dumps([uid] if uid else []), now, now))
-        return cur.lastrowid
+            entry_id = row["id"]
+        else:
+            cur = conn.execute(
+                "INSERT INTO filaments (fingerprint, name, manufacturer, data, source, uids, created, updated) "
+                "VALUES (?,?,?,?,?,?,?,?)",
+                (fp, _default_name(manufacturer, data), manufacturer, json.dumps(data), source,
+                 json.dumps([uid] if uid else []), now, now))
+            entry_id = cur.lastrowid
+        _remove_uid_elsewhere(conn, uid, entry_id)
+        return entry_id
 
 
-def find_by_uid(uid: Optional[str]) -> Optional[int]:
-    if not uid:
+def get(entry_id: Optional[int]) -> Optional[dict[str, Any]]:
+    if entry_id is None:
         return None
-    for entry in list_all():
-        if uid in entry["uids"]:
-            return entry["id"]
-    return None
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT * FROM filaments WHERE id = ?", (entry_id,)).fetchone()
+    return _row_to_dict(row) if row else None
 
 
 def list_all() -> list[dict[str, Any]]:
@@ -133,12 +226,31 @@ def list_all() -> list[dict[str, Any]]:
     return [_row_to_dict(r) for r in rows]
 
 
-def update(entry_id: int, name: Optional[str] = None, note: Optional[str] = None) -> None:
+def manufacturers() -> list[str]:
     with _lock, _connect() as conn:
-        if name is not None and name.strip():
-            conn.execute("UPDATE filaments SET name = ? WHERE id = ?", (name.strip()[:60], entry_id))
+        rows = conn.execute("SELECT DISTINCT manufacturer FROM filaments WHERE manufacturer != ''").fetchall()
+    return sorted((r["manufacturer"] for r in rows), key=str.lower)
+
+
+def update(entry_id: int, name: Optional[str] = None, note: Optional[str] = None,
+           manufacturer: Optional[str] = None) -> None:
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT * FROM filaments WHERE id = ?", (entry_id,)).fetchone()
+        if row is None:
+            return
         if note is not None:
             conn.execute("UPDATE filaments SET note = ? WHERE id = ?", (note.strip()[:200], entry_id))
+        if manufacturer is not None:
+            manufacturer = clean_manufacturer(manufacturer)
+            if manufacturer != row["manufacturer"]:
+                conn.execute("UPDATE filaments SET manufacturer = ? WHERE id = ?", (manufacturer, entry_id))
+                data = json.loads(row["data"])
+                # Keep the automatic name in sync, but never overwrite a name the user chose
+                if name is None and row["name"] == _default_name(row["manufacturer"], data):
+                    name = _default_name(manufacturer, data)
+                entry_id = _store_fingerprint(conn, entry_id, data, manufacturer)
+        if name is not None and name.strip():
+            conn.execute("UPDATE filaments SET name = ? WHERE id = ?", (name.strip()[:60], entry_id))
 
 
 def delete(entry_id: int) -> None:

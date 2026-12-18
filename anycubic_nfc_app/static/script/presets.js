@@ -30,6 +30,12 @@ function loadFilamentData(data) {
     if("color" in data && data["color"]) {
         setColor(data["color"]);
     }
+    if("manufacturer" in data) {
+        document.getElementById("manufacturer").value = data["manufacturer"] || "";
+    }
+    if("manufacturer_on_tag" in data) {
+        document.getElementById("manufacturerOnTag").checked = !!data["manufacturer_on_tag"];
+    }
     if("weight" in data && document.querySelector('#weight option[value="' + data["weight"] + '"]')) {
         document.getElementById("weight").value = String(data["weight"]);
     }
@@ -41,7 +47,7 @@ function loadFilamentData(data) {
 function loadPreset(type) {
     if(type in presets) {
         // Built-in presets keep the chosen spool weight
-        const {weight, ...rest} = presets[type];
+        const {weight, manufacturer, ...rest} = presets[type];
         loadFilamentData(rest);
     }
 }
@@ -75,7 +81,9 @@ function getFilamentData() {
         },
         "bed_min": getIntDefault("bedMin", 0),
         "bed_max": getIntDefault("bedMax", 0),
-        "weight": parseInt(document.getElementById("weight").value)
+        "weight": parseInt(document.getElementById("weight").value),
+        "manufacturer": document.getElementById("manufacturer").value.trim(),
+        "manufacturer_on_tag": document.getElementById("manufacturerOnTag").checked
     };
 }
 
