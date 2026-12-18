@@ -79,7 +79,7 @@
 
 .library-table .library-name {
     white-space: normal;
-    min-width: 180px;
+    min-width: 210px;
 }
 
 .library-highlight td {
@@ -118,4 +118,66 @@
     min-width: 30px;
     text-align: center;
     font-weight: 600;
+}
+
+.ace-slot-active {
+    border-color: #198754 !important;
+    box-shadow: 0 0 0 1px #198754;
+}
+
+/* Label printing: only the label is printed */
+#labelPrint {
+    display: none;
+}
+
+@media print {
+    body > *:not(#labelPrint) {
+        display: none !important;
+    }
+
+    body {
+        margin: 0;
+        overflow: visible !important;
+    }
+
+    #labelPrint {
+        display: block;
+    }
+}
+
+#labelPrint .label {
+    display: flex;
+    box-sizing: border-box;
+    overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+    background: #fff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+}
+
+#labelPrint .label-color {
+    width: 18%;
+    border-right: 0.3mm solid #000;
+}
+
+#labelPrint .label-text {
+    flex: 1;
+    padding: 1.2mm 1.8mm;
+    line-height: 1.25;
+    overflow: hidden;
+}
+
+#labelPrint .label-title {
+    font-weight: bold;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-bottom: 0.4mm;
+}
+
+#labelPrint .label-text div {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }

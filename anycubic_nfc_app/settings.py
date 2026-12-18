@@ -17,6 +17,8 @@ DEFAULTS: dict[str, Any] = {
     "ha_enabled": False,
     "ha_url": "http://homeassistant.local:8123",
     "ha_entity": "todo.filamente",
+    "ha_buy_entity": "todo.filament_kaufen",
+    "label_size": "62x29",
 }
 
 _lock = threading.Lock()
@@ -73,6 +75,13 @@ def update(values: dict[str, Any]) -> None:
         if entity and not entity.startswith("todo."):
             entity = "todo." + entity
         clean["ha_entity"] = entity[:100] or DEFAULTS["ha_entity"]
+    if "ha_buy_entity" in values:
+        entity = str(values["ha_buy_entity"] or "").strip().lower()
+        if entity and not entity.startswith("todo."):
+            entity = "todo." + entity
+        clean["ha_buy_entity"] = entity[:100]  # Empty = no shopping list
+    if "label_size" in values and values["label_size"] in ("62x29", "50x30", "89x36", "100x50"):
+        clean["label_size"] = values["label_size"]
     with _lock:
         data = _read()
         data.update(clean)

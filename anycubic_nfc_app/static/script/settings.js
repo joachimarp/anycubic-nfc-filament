@@ -6,6 +6,9 @@ function applySettings(s) {
     document.getElementById("haEnabled").checked = !!s.ha_enabled;
     document.getElementById("haUrl").value = s.ha_url || "";
     document.getElementById("haEntity").value = s.ha_entity || "todo.filamente";
+    document.getElementById("haBuyEntity").value = s.ha_buy_entity || "";
+    document.getElementById("labelSize").value = s.label_size || "62x29";
+    labelSize = s.label_size || "62x29";
     const token = document.getElementById("haToken");
     token.value = "";
     token.placeholder = s.ha_has_token ? "gespeichert \u2013 leer lassen, um ihn zu behalten" : "Token hier einfügen";
@@ -17,7 +20,8 @@ function settingsFromForm() {
         "ha_enabled": document.getElementById("haEnabled").checked,
         "ha_url": document.getElementById("haUrl").value.trim(),
         "ha_token": document.getElementById("haToken").value.trim(),
-        "ha_entity": document.getElementById("haEntity").value.trim()
+        "ha_entity": document.getElementById("haEntity").value.trim(),
+        "ha_buy_entity": document.getElementById("haBuyEntity").value.trim()
     };
 }
 
@@ -51,4 +55,49 @@ function showHAStatus(status) {
 // The tags-per-spool choice is saved right away
 document.getElementById("tagsPerSpool").addEventListener("change", () => {
     socket.emit("settings_save", {"tags_per_spool": document.getElementById("tagsPerSpool").value});
+});
+
+document.getElementById("labelSize").addEventListener("change", () => {
+    labelSize = document.getElementById("labelSize").value;
+    socket.emit("settings_save", {"label_size": labelSize});
+});
+
+// ---------------------------------------------------------------- backup
+
+function exportBackup() {
+    socket.emit("backup_export");
+}
+
+document.getElementById("backupFile").addEventListener("change", (event) => {
+    const file = event.target.files[0];
+    event.target.value = "";
+    if(!file) return;
+    if(!confirm("Sicherung \u201e" + file.name + "\u201c wiederherstellen? Datenbank, Vorlagen und Einstellungen " +
+        "werden dadurch ersetzt (der jetzige Stand wird vorher automatisch gesichert).")) return;
+    const reader = new FileReader();
+    reader.onload = () => socket.emit("backup_import", {"data": reader.result});
+    reader.readAsText(file, "utf-8");
+});
+
+socket.on("backup", (backup) => {
+    downloadTextFile(backup.filename, backup.data);
+    showMessage("backupResult", true, "Sicherung gespeichert (" + backup.filename + ").");
+});
+
+socket.on("backup_imported", (result) => {
+    showMessage("backupResult", result.ok, result.message + (result.ok ? " Die Seite wird neu geladen\u2026" : ""));
+    if(result.ok) setTimeout(() => window.location.reload(), 1500);
+});
+
+// ---------------------------------------------------------------- update hint
+
+function showUpdate(info) {
+    if(!info) return;
+    document.getElementById("updateVersion").textContent = info.version || "";
+    document.getElementById("updateLink").href = info.url || "#";
+    document.getElementById("updateBanner").style.setProperty("display", "flex", "important");
+}
+
+socket.on("update_available", (info) => {
+    showUpdate(info);
 });

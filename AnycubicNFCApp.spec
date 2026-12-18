@@ -2,6 +2,14 @@
 # Build with:  pyinstaller AnycubicNFCApp.spec
 # Result: dist/AnycubicNFCApp.exe (opens its own window, no console)
 
+import json, os
+
+# Version info for the update check, taken from the GitHub Actions run (local builds: "dev")
+_build = int(os.environ.get("GITHUB_RUN_NUMBER", "0") or 0)
+with open(os.path.join("anycubic_nfc_app", "version.json"), "w", encoding="utf-8") as f:
+    json.dump({"version": f"1.1.{_build}" if _build else "dev", "build": _build,
+               "repo": os.environ.get("GITHUB_REPOSITORY")}, f)
+
 a = Analysis(
     ['run.py'],
     pathex=[],
@@ -9,6 +17,7 @@ a = Analysis(
     datas=[
         ('anycubic_nfc_app/templates', 'anycubic_nfc_app/templates'),
         ('anycubic_nfc_app/static', 'anycubic_nfc_app/static'),
+        ('anycubic_nfc_app/version.json', 'anycubic_nfc_app'),
     ],
     hiddenimports=[
         'engineio.async_drivers.threading',

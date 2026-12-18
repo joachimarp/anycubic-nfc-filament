@@ -16,11 +16,12 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Optional
 
-from . import library, settings
+from . import library, printer, settings
 from .paths import user_data_dir
 
 STATE_FILE = user_data_dir() / "ha_state.json"  # Status last sent per entry, to notice changes made in HA
 MARKER_RE = re.compile(r"#nfc-(\d+)\s*$")
+BUY_MARKER_RE = re.compile(r"#nfc-buy-(\d+)\s*$")
 
 NEEDS_ACTION = "needs_action"
 COMPLETED = "completed"
@@ -52,7 +53,38 @@ def _weight_text(weight: int) -> str:
     return f"{weight / 1000:g} kg".replace(".", ",") if weight >= 1000 else f"{weight} g"
 
 
-def item_for(entry: dict[str, Any]) -> dict[str, str]:
+def _money(value: float) -> str:
+    return f"{value:.2f} €".replace(".", ",")
+
+
+def short_name(entry: dict[str, Any]) -> str:
+    d = entry["data"]
+    parts = [entry["name"]]
+    cname = color_name(d.get("color", ""))
+    if cname:
+        parts.append(cname)
+    parts.append(_weight_text(d.get("weight", 1000)))
+    return " · ".join(parts)
+
+
+def buy_item_for(entry: dict[str, Any]) -> dict[str, str]:
+    """
+    Item on the shopping list when an entry falls below its minimum stock
+    """
+    lines = [f"Bestand: {entry['stock']} von mindestens {entry['min_stock']} Spule(n)"]
+    if entry.get("price"):
+        lines.append(f"Preis zuletzt: {_money(entry['price'])} pro Spule")
+    if entry.get("shop_url"):
+        lines.append(f"Bestellen: {entry['shop_url']}")
+    lines.append("")
+    lines.append("Verschwindet von selbst, sobald der Bestand wieder reicht (Anycubic-NFC-App)")
+    lines.append(f"#nfc-buy-{entry['id']}")
+    missing = entry["min_stock"] - entry["stock"]
+    return {"summary": f"{missing}× {short_name(entry)}" if missing > 1 else short_name(entry),
+            "description": "\n".join(lines)}
+
+
+def item_for(entry: dict[str, Any], remaining: Optional[list[int]] = None) -> dict[str, str]:
     """
     How an entry looks in the to-do list
     """
@@ -74,6 +106,16 @@ def item_for(entry: dict[str, Any]) -> dict[str, str]:
     lines.append(f"Farbe: {cname} ({d.get('color', '')})" if cname else f"Farbe: {d.get('color', '')}")
     lines.append(f"Düse: {r['nozzle_min']}–{r['nozzle_max']} °C · Bett: {d['bed_min']}–{d['bed_max']} °C")
     lines.append(f"Spulen: {entry['stock']} · Tags: {entry['tag_count']}")
+    if remaining:
+        lines.append("Rest laut Drucker: " + " + ".join(f"{g} g" for g in remaining))
+    if entry.get("location"):
+        lines.append(f"Lagerort: {entry['location']}")
+    if entry.get("price"):
+        lines.append(f"Preis: {_money(entry['price'])} pro Spule")
+    if entry.get("shop_url"):
+        lines.append(f"Nachkaufen: {entry['shop_url']}")
+    if entry.get("dried_at"):
+        lines.append("Zuletzt getrocknet: " + time.strftime("%d.%m.%Y", time.localtime(entry["dried_at"])))
     if entry["note"]:
         lines.append(f"Notiz: {entry['note']}")
     lines.append("")
@@ -138,6 +180,12 @@ class HAClient:
                       {"entity_id": entity, "item": uid, "rename": summary, "description": description,
                        "status": status})
 
+    def get_states(self) -> list[dict[str, Any]]:
+        return self._request("GET", "/api/states") or []
+
+    def call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        self._request("POST", f"/api/services/{domain}/{service}", data)
+
     def remove_items(self, entity: str, uids: list[str]) -> None:
         if uids:
             self._request("POST", "/api/services/todo/remove_item", {"entity_id": entity, "item": uids})
@@ -154,7 +202,36 @@ def _save_state(state: dict[str, str]) -> None:
     STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
 
 
-def sync_once(client: HAClient, entity: str) -> dict[str, int]:
+def sync_buy_list(client: HAClient, entity: str) -> int:
+    """
+    Put filaments below their minimum stock on the shopping list, remove them once there are enough again.
+    A ticked item (bought, not arrived yet) is left alone until the stock is back.
+    """
+    items = client.get_items(entity)
+    mine: dict[int, dict[str, Any]] = {}
+    for item in items:
+        m = BUY_MARKER_RE.search(item.get("description") or "")
+        if m:
+            mine[int(m.group(1))] = item
+    added = 0
+    low = {}
+    for entry in library.list_all():
+        if entry["min_stock"] > 0 and entry["stock"] < entry["min_stock"]:
+            low[entry["id"]] = entry
+    for entry_id, entry in low.items():
+        want = buy_item_for(entry)
+        item = mine.get(entry_id)
+        if item is None:
+            client.add_item(entity, want["summary"], want["description"])
+            added += 1
+        elif item.get("status") == NEEDS_ACTION and (item.get("summary"), (item.get("description") or "").strip()) != \
+                (want["summary"], want["description"].strip()):
+            client.update_item(entity, item["uid"], want["summary"], want["description"], NEEDS_ACTION)
+    client.remove_items(entity, [item["uid"] for entry_id, item in mine.items() if entry_id not in low])
+    return added
+
+
+def sync_once(client: HAClient, entity: str, remaining: Optional[dict[int, list[int]]] = None) -> dict[str, int]:
     """
     One full synchronisation. Returns counters for the status message.
     """
@@ -190,7 +267,7 @@ def sync_once(client: HAClient, entity: str) -> dict[str, int]:
     entries = {e["id"]: e for e in library.list_all()}
     new_sent: dict[str, str] = {}
     for entry_id, entry in entries.items():
-        want = item_for(entry)
+        want = item_for(entry, (remaining or {}).get(entry_id))
         item = mine.get(entry_id)
         if item is None:
             client.add_item(entity, want["summary"], want["description"])
@@ -221,9 +298,12 @@ class HASync:
     succession are combined into one run.
     """
 
-    def __init__(self, on_status: Callable[[dict[str, Any]], None], on_library_changed: Callable[[], None]):
+    def __init__(self, on_status: Callable[[dict[str, Any]], None], on_library_changed: Callable[[], None],
+                 on_printer: Optional[Callable[[Optional[dict[str, Any]]], None]] = None):
         self.on_status = on_status
         self.on_library_changed = on_library_changed
+        self.on_printer = on_printer or (lambda data: None)
+        self.printer: Optional[dict[str, Any]] = None  # Last printer data from HA
         self.status: dict[str, Any] = {"state": "off", "message": "Home Assistant: aus"}
         self._event = threading.Event()
         self._run_lock = threading.Lock()
@@ -261,7 +341,20 @@ class HASync:
             return
         with self._run_lock:
             try:
-                stats = sync_once(HAClient(cfg["ha_url"], token), cfg["ha_entity"])
+                client = HAClient(cfg["ha_url"], token)
+                # Printer data first, so the to-do items can show the remaining weight
+                try:
+                    self.printer = printer.read(client.get_states())
+                except HAError:
+                    raise
+                except Exception as e:
+                    print(f"[Error] Printer data: {e}")
+                    self.printer = None
+                self.on_printer(self.printer)
+                remaining = printer.match(self.printer, library.list_all())["remaining"]
+                stats = sync_once(client, cfg["ha_entity"], remaining)
+                if cfg.get("ha_buy_entity"):
+                    stats["to_buy"] = sync_buy_list(client, cfg["ha_buy_entity"])
             except HAError as e:
                 self._set_status("error", str(e))
                 return
@@ -274,7 +367,40 @@ class HASync:
         msg = "Mit Home Assistant abgeglichen"
         if stats["used_in_ha"]:
             msg += f" · {stats['used_in_ha']}× in HA als verbraucht abgehakt"
+        if stats.get("to_buy"):
+            msg += f" · {stats['to_buy']} neu auf der Einkaufsliste"
         self._set_status("ok", msg)
+
+
+def start_drying(temp: int, minutes: int) -> None:
+    """
+    Start drying in the ACE Pro via Home Assistant
+    """
+    cfg = settings.get_all()
+    token = settings.get_token()
+    if not cfg["ha_enabled"] or not token:
+        raise HAError("Home Assistant ist nicht eingerichtet (Einstellungen unten).")
+    client = HAClient(cfg["ha_url"], token)
+    found = printer.discover(client.get_states())
+    if "dry_start" not in found:
+        raise HAError("In Home Assistant wurde keine ACE-Trocknung gefunden.")
+    if "dry_temp" in found:
+        client.call("number", "set_value", {"entity_id": found["dry_temp"], "value": temp})
+    if "dry_minutes" in found:
+        client.call("number", "set_value", {"entity_id": found["dry_minutes"], "value": minutes})
+    client.call("button", "press", {"entity_id": found["dry_start"]})
+
+
+def stop_drying() -> None:
+    cfg = settings.get_all()
+    token = settings.get_token()
+    if not cfg["ha_enabled"] or not token:
+        raise HAError("Home Assistant ist nicht eingerichtet.")
+    client = HAClient(cfg["ha_url"], token)
+    found = printer.discover(client.get_states())
+    if "dry_stop" not in found:
+        raise HAError("In Home Assistant wurde kein Knopf zum Stoppen der Trocknung gefunden.")
+    client.call("button", "press", {"entity_id": found["dry_stop"]})
 
 
 def test_connection(url: str, token: str, entity: str) -> str:

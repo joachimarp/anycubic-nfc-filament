@@ -22,6 +22,17 @@ ANYCUBIC_CODE = "AC"
 ANYCUBIC_NAME = "Anycubic"
 
 
+EXTRA_COLUMNS = {
+    "location": "TEXT NOT NULL DEFAULT ''",
+    "shop_url": "TEXT NOT NULL DEFAULT ''",
+    "price": "REAL",
+    "min_stock": "INTEGER NOT NULL DEFAULT 0",
+    "dried_at": "REAL",
+}
+COLUMNS = ["id", "fingerprint", "name", "note", "data", "source", "uids", "created", "updated", "manufacturer",
+           "stock", "unpaired"] + list(EXTRA_COLUMNS)
+
+
 def _connect() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_FILE)
     conn.row_factory = sqlite3.Row
@@ -101,9 +112,18 @@ def _init() -> None:
                 updated      REAL NOT NULL,
                 manufacturer TEXT NOT NULL DEFAULT '',
                 stock        INTEGER NOT NULL DEFAULT 0,
-                unpaired     INTEGER NOT NULL DEFAULT 0
+                unpaired     INTEGER NOT NULL DEFAULT 0,
+                location     TEXT NOT NULL DEFAULT '',
+                shop_url     TEXT NOT NULL DEFAULT '',
+                price        REAL,
+                min_stock    INTEGER NOT NULL DEFAULT 0,
+                dried_at     REAL
             )""")
         columns = [r["name"] for r in conn.execute("PRAGMA table_info(filaments)")]
+        # Columns added in later versions (simple additions without data conversion)
+        for column, ddl in EXTRA_COLUMNS.items():
+            if column not in columns:
+                conn.execute(f"ALTER TABLE filaments ADD COLUMN {column} {ddl}")
         if "stock" not in columns:
             # Upgrade: estimate the number of spools from the tags (2 tags per spool), at least 1
             conn.execute("ALTER TABLE filaments ADD COLUMN stock INTEGER NOT NULL DEFAULT 0")
@@ -159,6 +179,11 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data["manufacturer"] = row["manufacturer"]
     return {
         "stock": row["stock"],
+        "location": row["location"],
+        "shop_url": row["shop_url"],
+        "price": row["price"],
+        "min_stock": row["min_stock"],
+        "dried_at": row["dried_at"],
         "id": row["id"],
         "name": row["name"],
         "manufacturer": row["manufacturer"],
@@ -269,12 +294,49 @@ def manufacturers() -> list[str]:
     return sorted((r["manufacturer"] for r in rows), key=str.lower)
 
 
+def _clean_url(value: Any) -> str:
+    url = str(value or "").strip()[:500]
+    if url and not url.lower().startswith(("http://", "https://")):
+        url = "https://" + url
+    return url
+
+
+def _clean_price(value: Any) -> Optional[float]:
+    try:
+        price = round(float(str(value).replace(",", ".").replace("€", "").strip()), 2)
+        return price if 0 <= price < 100000 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def update(entry_id: int, name: Optional[str] = None, note: Optional[str] = None,
-           manufacturer: Optional[str] = None) -> None:
+           manufacturer: Optional[str] = None, **extra: Any) -> None:
+    """
+    Change an entry. extra: location, shop_url, price, min_stock, dried_at
+    """
     with _lock, _connect() as conn:
         row = conn.execute("SELECT * FROM filaments WHERE id = ?", (entry_id,)).fetchone()
         if row is None:
             return
+        if "location" in extra:
+            conn.execute("UPDATE filaments SET location = ? WHERE id = ?",
+                         (" ".join(str(extra["location"] or "").split())[:60], entry_id))
+        if "shop_url" in extra:
+            conn.execute("UPDATE filaments SET shop_url = ? WHERE id = ?", (_clean_url(extra["shop_url"]), entry_id))
+        if "price" in extra:
+            conn.execute("UPDATE filaments SET price = ? WHERE id = ?", (_clean_price(extra["price"]), entry_id))
+        if "min_stock" in extra:
+            try:
+                min_stock = max(0, min(99, int(extra["min_stock"] or 0)))
+            except (TypeError, ValueError):
+                min_stock = 0
+            conn.execute("UPDATE filaments SET min_stock = ? WHERE id = ?", (min_stock, entry_id))
+        if "dried_at" in extra:
+            try:
+                dried_at = float(extra["dried_at"]) if extra["dried_at"] else None
+            except (TypeError, ValueError):
+                dried_at = None
+            conn.execute("UPDATE filaments SET dried_at = ? WHERE id = ?", (dried_at, entry_id))
         if note is not None:
             conn.execute("UPDATE filaments SET note = ? WHERE id = ?", (note.strip()[:200], entry_id))
         if manufacturer is not None:
@@ -302,6 +364,49 @@ def change_stock(entry_id: int, delta: int = 0, value: Optional[int] = None) -> 
         conn.execute("UPDATE filaments SET stock = ?, unpaired = 0, updated = ? WHERE id = ?",
                      (stock, time.time(), entry_id))
         return stock
+
+
+def mark_dried(entry_ids: list[int], when: Optional[float] = None) -> None:
+    with _lock, _connect() as conn:
+        for entry_id in entry_ids:
+            conn.execute("UPDATE filaments SET dried_at = ? WHERE id = ?", (when or time.time(), entry_id))
+
+
+def export_rows() -> list[dict[str, Any]]:
+    """
+    All entries exactly as stored (for the backup)
+    """
+    with _lock, _connect() as conn:
+        rows = conn.execute("SELECT * FROM filaments ORDER BY id").fetchall()
+    return [{k: row[k] for k in row.keys()} for row in rows]
+
+
+def import_rows(rows: list[dict[str, Any]]) -> int:
+    """
+    Replace the whole library with the rows of a backup. A copy of the current database is kept first.
+    """
+    clean = []
+    for r in rows:
+        if not isinstance(r, dict) or "data" not in r or "fingerprint" not in r:
+            raise ValueError("Die Datei ist keine gültige Sicherung.")
+        json.loads(r["data"])
+        json.loads(r.get("uids") or "[]")
+        clean.append({k: r.get(k) for k in COLUMNS if k in r})
+    backup = DB_FILE.with_name(f"filaments-vor-import-{time.strftime('%Y%m%d-%H%M%S')}.db")
+    with _lock:
+        src = _connect()
+        dst = sqlite3.connect(backup)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+        with _connect() as conn:
+            conn.execute("DELETE FROM filaments")
+            for r in clean:
+                keys = list(r.keys())
+                conn.execute(f"INSERT INTO filaments ({','.join(keys)}) VALUES ({','.join('?' * len(keys))})",
+                             [r[k] for k in keys])
+    return len(clean)
 
 
 def delete(entry_id: int) -> None:

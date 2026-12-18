@@ -1,6 +1,8 @@
 // Filament library (list of all written / scanned filaments)
 
 var library = [];
+// Printer data from Home Assistant (set by printer.js): remaining weights and ACE slots
+var printerState = {"available": false};
 const librarySearch = document.getElementById("librarySearch");
 
 function formatRange(min, max, unit) {
@@ -18,6 +20,14 @@ function formatDate(timestamp) {
 
 function formatDateTime(timestamp) {
     return new Date(timestamp * 1000).toLocaleString();
+}
+
+function formatMoney(value) {
+    return value.toLocaleString(undefined, {style: "currency", currency: "EUR"});
+}
+
+function remainingOf(entry) {
+    return (printerState.remaining || {})[String(entry.id)] || [];
 }
 
 function cell(row, content, className) {
@@ -41,13 +51,14 @@ function searchText(entry) {
     const d = entry.data;
     const w = d.weight;
     return [
-        entry.name, entry.note, d.type, entry.manufacturer, d.color,
+        entry.name, entry.note, d.type, entry.manufacturer, d.color, entry.location,
         w + "g", w + " g", w >= 1000 ? (w / 1000) + "kg " + (w / 1000) + " kg" : "",
         d.range_a.nozzle_min + "\u00b0", d.range_a.nozzle_max + "\u00b0",
         d.range_a.nozzle_min + "-" + d.range_a.nozzle_max,
         d.bed_min + "\u00b0", d.bed_max + "\u00b0",
         entry.source === "scanned" ? "scanned gescannt eingelesen" : "written geschrieben",
         entry.stock > 0 ? "vorrätig da" : "leer aufgebraucht",
+        entry.min_stock > 0 && entry.stock < entry.min_stock ? "nachkaufen bestellen knapp" : "",
         entry.uids.join(" ")
     ].join(" ").toLowerCase();
 }
@@ -88,10 +99,22 @@ function renderLibrary() {
         name.appendChild(title);
         const sub = document.createElement("div");
         sub.className = "small text-body-secondary";
-        sub.textContent = (entry.source === "scanned" ? "Eingelesen" : "Geschrieben") + " \u00b7 " + formatDate(entry.updated) +
-            " \u00b7 " + entry.tag_count + (entry.tag_count === 1 ? " Tag" : " Tags") +
-            (entry.note ? " \u00b7 " + entry.note : "");
-        sub.title = "Zuletzt verwendet: " + formatDateTime(entry.updated);
+        const subParts = [(entry.source === "scanned" ? "Eingelesen" : "Geschrieben") + " " + formatDate(entry.updated),
+            entry.tag_count + (entry.tag_count === 1 ? " Tag" : " Tags")];
+        if(entry.location) subParts.push("\ud83d\udccd " + entry.location);
+        if(entry.note) subParts.push(entry.note);
+        sub.textContent = subParts.join(" \u00b7 ");
+        sub.title = "Zuletzt verwendet: " + formatDateTime(entry.updated) +
+            (entry.dried_at ? "\nZuletzt getrocknet: " + formatDate(entry.dried_at) : "");
+        if(entry.shop_url) {
+            const link = document.createElement("a");
+            link.href = entry.shop_url;
+            link.target = "_blank";
+            link.rel = "noopener";
+            link.textContent = "Nachkaufen";
+            link.className = "ms-1";
+            sub.append(" \u00b7 ", link);
+        }
         name.appendChild(sub);
         cell(row, name, "library-name");
 
@@ -99,7 +122,6 @@ function renderLibrary() {
         cell(row, d.type);
         const temps = document.createElement("div");
         temps.className = "small lh-sm";
-        temps.innerHTML = "";
         const nozzle = document.createElement("div");
         nozzle.textContent = "D\u00fcse " + formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C");
         const bed = document.createElement("div");
@@ -108,6 +130,11 @@ function renderLibrary() {
         temps.append(nozzle, bed);
         cell(row, temps);
         cell(row, formatWeight(d.weight));
+
+        const grams = remainingOf(entry);
+        const rest = cell(row, grams.length ? grams.map((g) => g + " g").join(" + ") : "\u2013", "small");
+        rest.title = grams.length ? "Restgewicht laut Anycubic Cloud" : "Keine passende Spule in der Anycubic Cloud";
+
         const stock = document.createElement("div");
         stock.className = "library-stock";
         const minus = button("\u2212", "btn-outline-secondary stock-btn", () => changeStock(entry, -1));
@@ -116,6 +143,10 @@ function renderLibrary() {
         const count = document.createElement("span");
         count.className = "stock-count";
         count.textContent = entry.stock > 0 ? String(entry.stock) : "leer";
+        if(entry.min_stock > 0 && entry.stock < entry.min_stock) {
+            count.classList.add("text-danger");
+            count.title = "Unter dem Mindestbestand von " + entry.min_stock;
+        }
         const plus = button("+", "btn-outline-secondary stock-btn", () => changeStock(entry, 1));
         plus.title = "Eine Spule mehr";
         stock.append(minus, count, plus);
@@ -127,23 +158,33 @@ function renderLibrary() {
         write.title = "Dieses Filament sofort auf einen Tag schreiben (Serienmodus gilt, falls angehakt)";
         actions.appendChild(write);
         actions.appendChild(button("Laden", "btn-outline-dark", () => loadLibraryEntry(entry)));
-        actions.appendChild(button("Ändern", "btn-outline-dark", () => editLibraryEntry(entry)));
-        actions.appendChild(button("Löschen", "btn-outline-danger", () => deleteLibraryEntry(entry)));
+        actions.appendChild(button("\u00c4ndern", "btn-outline-dark", () => editLibraryEntry(entry)));
         cell(row, actions, "text-end");
         body.appendChild(row);
     });
     document.getElementById("libraryEmpty").style.display = library.length ? "none" : "";
-    const spools = library.reduce((sum, e) => sum + Math.max(0, e.stock), 0);
-    const kinds = library.filter((e) => e.stock > 0).length;
-    document.getElementById("libraryTotals").textContent = library.length ?
-        spools + (spools === 1 ? " Spule" : " Spulen") + " von " + kinds + (kinds === 1 ? " Filament" : " Filamenten") +
-        " vorrätig" : "";
     if(library.length && !entries.length) {
         const row = document.createElement("tr");
         const td = cell(row, "Kein Filament passt zu \u201e" + query + "\u201c.", "text-body-secondary");
-        td.colSpan = 8;
+        td.colSpan = 9;
         body.appendChild(row);
     }
+    updateTotals();
+}
+
+function updateTotals() {
+    const spools = library.reduce((sum, e) => sum + Math.max(0, e.stock), 0);
+    const kinds = library.filter((e) => e.stock > 0).length;
+    const value = library.reduce((sum, e) => sum + (e.price ? e.price * Math.max(0, e.stock) : 0), 0);
+    const low = library.filter((e) => e.min_stock > 0 && e.stock < e.min_stock).length;
+    const parts = [];
+    if(library.length) {
+        parts.push(spools + (spools === 1 ? " Spule" : " Spulen") + " von " + kinds +
+            (kinds === 1 ? " Filament" : " Filamenten") + " vorr\u00e4tig");
+        if(value > 0) parts.push("Wert ca. " + formatMoney(value));
+        if(low) parts.push(low + " nachkaufen");
+    }
+    document.getElementById("libraryTotals").textContent = parts.join(" \u00b7 ");
 }
 
 // Suggestions for the manufacturer field: well-known brands plus everything in the library
@@ -182,8 +223,12 @@ function highlightLibraryEntry(id) {
     }, 300);
 }
 
+function entryAsFormData(entry) {
+    return Object.assign({}, entry.data, {"manufacturer": entry.manufacturer});
+}
+
 function loadLibraryEntry(entry) {
-    loadFilamentData(Object.assign({}, entry.data, {"manufacturer": entry.manufacturer}));
+    loadFilamentData(entryAsFormData(entry));
     window.scrollTo({top: 0, behavior: "smooth"});
 }
 
@@ -193,24 +238,119 @@ function changeStock(entry, delta) {
 
 function writeLibraryEntry(entry) {
     // Put the entry into the form (so the form shows what is being written), then write
-    loadFilamentData(Object.assign({}, entry.data, {"manufacturer": entry.manufacturer}));
+    loadFilamentData(entryAsFormData(entry));
     writeTag();
 }
 
+// ---------------------------------------------------------------- edit dialog
+
+var editedEntry = null;
+var editModal = null;
+
 function editLibraryEntry(entry) {
-    const name = prompt("Name für dieses Filament (z. B. \"Sunlu PETG Schwarz\"):", entry.name);
-    if(name === null) return;
-    const manufacturer = prompt("Hersteller:", entry.manufacturer || "");
-    if(manufacturer === null) return;
-    const note = prompt("Notiz (optional, z. B. Shop, Preis, Restmenge):", entry.note || "");
-    if(note === null) return;
-    socket.emit("library_update", {"id": entry.id, "name": name, "manufacturer": manufacturer, "note": note});
+    editedEntry = entry;
+    document.getElementById("editModalTitle").textContent = entry.name + " bearbeiten";
+    document.getElementById("editName").value = entry.name;
+    document.getElementById("editManufacturer").value = entry.manufacturer || "";
+    document.getElementById("editStock").value = entry.stock;
+    document.getElementById("editMinStock").value = entry.min_stock || 0;
+    document.getElementById("editPrice").value = entry.price ? String(entry.price).replace(".", ",") : "";
+    document.getElementById("editShopUrl").value = entry.shop_url || "";
+    document.getElementById("editLocation").value = entry.location || "";
+    document.getElementById("editNote").value = entry.note || "";
+    const dried = document.getElementById("editDried");
+    if(entry.dried_at) {
+        const d = new Date(entry.dried_at * 1000);
+        dried.value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" +
+            String(d.getDate()).padStart(2, "0");
+    } else {
+        dried.value = "";
+    }
+    editModal = editModal || new bootstrap.Modal(document.getElementById("editModal"));
+    editModal.show();
 }
 
-function deleteLibraryEntry(entry) {
-    if(!confirm("\"" + entry.name + "\" aus der Datenbank entfernen? (Die Tags selbst bleiben unverändert.)")) return;
-    socket.emit("library_delete", {"id": entry.id});
+function saveEditedEntry() {
+    if(!editedEntry) return;
+    const name = document.getElementById("editName").value.trim();
+    if(!name) {
+        document.getElementById("editName").reportValidity();
+        return;
+    }
+    const dried = document.getElementById("editDried").value;
+    socket.emit("library_update", {
+        "id": editedEntry.id,
+        "name": name,
+        "manufacturer": document.getElementById("editManufacturer").value,
+        "note": document.getElementById("editNote").value,
+        "location": document.getElementById("editLocation").value,
+        "shop_url": document.getElementById("editShopUrl").value,
+        "price": document.getElementById("editPrice").value,
+        "min_stock": document.getElementById("editMinStock").value,
+        "dried_at": dried ? new Date(dried + "T12:00:00").getTime() / 1000 : null
+    });
+    const stock = parseInt(document.getElementById("editStock").value);
+    if(!isNaN(stock) && stock !== editedEntry.stock) {
+        socket.emit("library_stock", {"id": editedEntry.id, "value": stock});
+    }
+    editModal.hide();
 }
+
+function deleteEditedEntry() {
+    if(!editedEntry) return;
+    if(!confirm("\"" + editedEntry.name + "\" aus der Datenbank entfernen? (Die Tags selbst bleiben unver\u00e4ndert.)")) return;
+    socket.emit("library_delete", {"id": editedEntry.id});
+    editModal.hide();
+}
+
+// ---------------------------------------------------------------- label
+
+var labelSize = "62x29";
+
+function printEditedLabel() {
+    if(editedEntry) printLabel(editedEntry);
+}
+
+function printLabel(entry) {
+    const [w, h] = labelSize.split("x").map(Number);
+    const d = entry.data;
+    const area = document.getElementById("labelPrint");
+    area.innerHTML = "";
+    const label = document.createElement("div");
+    label.className = "label";
+    label.style.width = w + "mm";
+    label.style.height = h + "mm";
+    const color = document.createElement("div");
+    color.className = "label-color";
+    color.style.backgroundColor = d.color || "#ffffff";
+    const text = document.createElement("div");
+    text.className = "label-text";
+    text.style.fontSize = (h * 0.095) + "mm";
+    const title = document.createElement("div");
+    title.className = "label-title";
+    title.style.fontSize = (h * 0.16) + "mm";
+    title.textContent = entry.name;
+    const line1 = document.createElement("div");
+    line1.textContent = [entry.manufacturer, d.type, formatWeight(d.weight)].filter(Boolean).join(" \u00b7 ");
+    const line2 = document.createElement("div");
+    line2.textContent = "D\u00fcse " + formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C") +
+        " \u00b7 Bett " + formatRange(d.bed_min, d.bed_max, "\u00b0C");
+    text.append(title, line1, line2);
+    const extra = [entry.location ? "\ud83d\udccd " + entry.location : "",
+        entry.dried_at ? "getrocknet " + formatDate(entry.dried_at) : ""].filter(Boolean).join(" \u00b7 ");
+    if(extra) {
+        const line3 = document.createElement("div");
+        line3.textContent = extra;
+        text.appendChild(line3);
+    }
+    label.append(color, text);
+    area.appendChild(label);
+    document.getElementById("labelPageStyle").textContent =
+        "@media print { @page { size: " + w + "mm " + h + "mm; margin: 0; } }";
+    setTimeout(() => window.print(), 50);
+}
+
+// ---------------------------------------------------------------- CSV
 
 function csvValue(value) {
     const text = String(value === undefined || value === null ? "" : value);
@@ -218,12 +358,17 @@ function csvValue(value) {
 }
 
 function exportLibrary() {
-    const header = ["Name", "Notiz", "Typ", "Hersteller", "Farbe", "Düse min", "Düse max", "Bett min", "Bett max", "Gewicht (g)", "Spulen", "Tags", "Tag-IDs", "Quelle", "Erstellt", "Zuletzt verwendet"];
+    const header = ["Name", "Notiz", "Typ", "Hersteller", "Farbe", "Düse min", "Düse max", "Bett min", "Bett max",
+        "Gewicht (g)", "Spulen", "Mindestbestand", "Rest laut Drucker (g)", "Preis (€)", "Lagerort", "Shop-Link",
+        "Zuletzt getrocknet", "Tags", "Tag-IDs", "Quelle", "Erstellt", "Zuletzt verwendet"];
     const lines = [header.join(";")];
     library.forEach((e) => {
         const d = e.data;
-        lines.push([e.name, e.note, d.type, d.manufacturer, d.color, d.range_a.nozzle_min, d.range_a.nozzle_max,
-            d.bed_min, d.bed_max, d.weight, e.stock, e.tag_count, e.uids.join(" "), e.source === "scanned" ? "eingelesen" : "geschrieben",
+        lines.push([e.name, e.note, d.type, e.manufacturer, d.color, d.range_a.nozzle_min, d.range_a.nozzle_max,
+            d.bed_min, d.bed_max, d.weight, e.stock, e.min_stock, remainingOf(e).join(" + "),
+            e.price ? String(e.price).replace(".", ",") : "", e.location, e.shop_url,
+            e.dried_at ? formatDate(e.dried_at) : "", e.tag_count, e.uids.join(" "),
+            e.source === "scanned" ? "eingelesen" : "geschrieben",
             formatDateTime(e.created), formatDateTime(e.updated)].map(csvValue).join(";"));
     });
     // BOM so that Excel opens umlauts correctly
@@ -231,6 +376,7 @@ function exportLibrary() {
 }
 
 librarySearch.addEventListener("input", renderLibrary);
+librarySearch.addEventListener("keydown", (e) => { if(e.key === "Escape") { librarySearch.value = ""; renderLibrary(); } });
 (function() {
     const box = document.getElementById("hideEmpty");
     try { box.checked = localStorage.getItem("hideEmpty") === "1"; } catch(e) {}
@@ -239,4 +385,3 @@ librarySearch.addEventListener("input", renderLibrary);
         renderLibrary();
     });
 })();
-librarySearch.addEventListener("keydown", (e) => { if(e.key === "Escape") { librarySearch.value = ""; renderLibrary(); } });

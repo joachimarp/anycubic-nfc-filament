@@ -9,13 +9,13 @@ from smartcard.System import readers
 from .nfc_manager import SpoolReader, NFCReader
 from .nfc_manager.nfc_reader import RESULT_OK
 from .paths import user_data_dir
-from . import library, settings, ha_sync
+from . import library, settings, ha_sync, printer, updates
 
 # App settings
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 1 * 1024 * 1024  # Max upload size of 1MB
 # "threading" instead of eventlet: works together with the desktop window and needs no monkey patching
-socketio = SocketIO(app, async_mode="threading")
+socketio = SocketIO(app, async_mode="threading", max_http_buffer_size=10 * 1024 * 1024)
 
 
 # Fix error handling
@@ -191,12 +191,46 @@ def save_user_presets(presets: dict[str, dict[str, Any]]) -> None:
 
 spool_reader: SpoolReader = SpoolReader()
 
-# Home Assistant to-do list sync (runs in the background, does nothing while switched off)
+def printer_payload() -> dict[str, Any]:
+    """
+    Printer data for the page: ACE slots with matched library entries, remaining weights, drying
+    """
+    data = ha.printer if "ha" in globals() else None
+    if not data:
+        return {"available": False}
+    m = printer.match(data, library.list_all())
+    loaded_types = [s["type"] for s in data.get("slots", []) if s.get("loaded")]
+    return {
+        "available": True,
+        "slots": m["slots"],
+        "loaded_slot": data.get("loaded_slot"),
+        "humidity": data.get("humidity"),
+        "drying": data.get("drying"),
+        "can_dry": "dry_start" in data.get("entities", {}),
+        "remaining": {str(k): v for k, v in m["remaining"].items()},
+        "suggestion": printer.drying_suggestion(loaded_types),
+    }
+
+
+# Home Assistant sync (to-do lists + printer data; runs in the background, does nothing while switched off)
 ha = ha_sync.HASync(
     on_status=lambda status: socketio.emit("ha_status", status),
     on_library_changed=lambda: socketio.emit("library", library.list_all()),
+    on_printer=lambda data: socketio.emit("printer", printer_payload()),
 )
 ha.trigger()  # Sync once on start
+
+# Update check (GitHub releases of the repository the app was built from)
+latest_update: dict[str, Any] = {}
+
+
+def _on_update(info: dict[str, Any]) -> None:
+    latest_update.clear()
+    latest_update.update(info)
+    socketio.emit("update_available", info)
+
+
+updates.start_checker(_on_update)
 
 
 @app.route("/", methods=["GET"])
@@ -210,6 +244,9 @@ def root():
                            manufacturers=library.manufacturers(),
                            settings=settings.public(),
                            ha_status=ha.status,
+                           printer=printer_payload(),
+                           version=updates.current(),
+                           update=latest_update or None,
                            filament_types=SpoolReader.get_available_filament_types())
 
 
@@ -313,13 +350,87 @@ def ha_sync_now():
     ha.trigger()
 
 
+# ---------------------------------------------------------------- ACE drying
+
+@socketio.on("dry_start")
+def dry_start(payload: dict[str, Any]):
+    socketio.start_background_task(_dry_async, "start", dict(payload or {}), request.sid)
+
+
+@socketio.on("dry_stop")
+def dry_stop():
+    socketio.start_background_task(_dry_async, "stop", {}, request.sid)
+
+
+def _dry_async(action: str, payload: dict[str, Any], socket_id):
+    try:
+        if action == "start":
+            temp = max(35, min(70, int(payload.get("temp", 45))))
+            minutes = max(30, min(720, int(payload.get("minutes", 360))))
+            ha_sync.start_drying(temp, minutes)
+            # Remember for the filaments that are in the ACE right now
+            ids = [s["entry_id"] for s in printer_payload().get("slots", []) if s.get("entry_id")]
+            library.mark_dried(ids)
+            message = f"Trocknung gestartet: {temp} °C für {minutes // 60} h {minutes % 60:02d} min."
+        else:
+            ha_sync.stop_drying()
+            message = "Trocknung gestoppt."
+        socketio.emit("dry_result", {"ok": True, "message": message}, to=socket_id)
+        socketio.emit("library", library.list_all(), to=socket_id)
+    except (ha_sync.HAError, ValueError, TypeError) as e:
+        socketio.emit("dry_result", {"ok": False, "message": str(e)}, to=socket_id)
+    ha.trigger()
+
+
+# ---------------------------------------------------------------- backup
+
+@socketio.on("backup_export")
+def backup_export():
+    cfg = settings.get_all()
+    data = {
+        "format": "anycubic-nfc-backup",
+        "format_version": 1,
+        "created": __import__("time").time(),
+        "app_version": updates.current()["version"],
+        "library": library.export_rows(),
+        "presets": load_user_presets(),
+        "settings": {k: v for k, v in cfg.items() if not k.startswith("ha_token")},
+    }
+    socketio.emit("backup", {"filename": f"anycubic-nfc-sicherung-{__import__('time').strftime('%Y-%m-%d')}.json",
+                             "data": json.dumps(data, indent=1, ensure_ascii=False)}, to=request.sid)
+
+
+@socketio.on("backup_import")
+def backup_import(payload: dict[str, Any]):
+    try:
+        data = json.loads((payload or {}).get("data", ""))
+        if not isinstance(data, dict) or data.get("format") != "anycubic-nfc-backup":
+            raise ValueError("Die Datei ist keine Sicherung dieser App.")
+        count = library.import_rows(data.get("library") or [])
+        if isinstance(data.get("presets"), dict):
+            save_user_presets(data["presets"])
+        if isinstance(data.get("settings"), dict):
+            settings.update(data["settings"])
+        socketio.emit("backup_imported", {"ok": True, "message": f"{count} Filamente wiederhergestellt."},
+                      to=request.sid)
+        ha.trigger()
+    except (ValueError, json.JSONDecodeError) as e:
+        socketio.emit("backup_imported", {"ok": False, "message": str(e)}, to=request.sid)
+    except Exception as e:
+        print(f"[Error] Import: {e}")
+        socketio.emit("backup_imported", {"ok": False, "message": "Wiederherstellen fehlgeschlagen."},
+                      to=request.sid)
+
+
 @socketio.on("library_update")
 def library_update(payload: dict[str, Any]):
     """
     Rename an entry or change its note
     """
     try:
-        library.update(int(payload.get("id")), payload.get("name"), payload.get("note"), payload.get("manufacturer"))
+        extra = {k: payload[k] for k in ("location", "shop_url", "price", "min_stock", "dried_at") if k in payload}
+        library.update(int(payload.get("id")), payload.get("name"), payload.get("note"), payload.get("manufacturer"),
+                       **extra)
     except (TypeError, ValueError):
         pass
     _send_library(request.sid)
