@@ -224,6 +224,13 @@
                 </button>
             </div>
         </div>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+            <div class="form-check mb-0">
+                <input class="form-check-input" type="checkbox" id="hideEmpty">
+                <label class="form-check-label" for="hideEmpty">Aufgebrauchte ausblenden</label>
+            </div>
+            <div class="small" id="libraryTotals"></div>
+        </div>
         <p class="text-body-secondary">Jedes Filament, das du auf einen Tag schreibst oder von einem Tag einliest, wird hier automatisch gespeichert. Gleiche Filamente werden zu einem Eintrag zusammengefasst. <b>Schreiben</b> bringt einen Eintrag direkt auf einen Tag, <b>Laden</b> übernimmt ihn ins Formular oben.</p>
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0 library-table">
@@ -233,17 +240,65 @@
                     <th>Name</th>
                     <th>Hersteller</th>
                     <th>Typ</th>
-                    <th>Düse</th>
-                    <th>Bett</th>
+                    <th>Temperatur</th>
                     <th>Gewicht</th>
-                    <th title="Anzahl verschiedener Tags mit diesem Filament">Tags</th>
+                    <th class="text-center" title="Anzahl Spulen, die du davon hast">Spulen</th>
                     <th></th>
                 </tr>
                 </thead>
                 <tbody id="libraryBody"></tbody>
             </table>
         </div>
+        <p class="text-body-secondary mt-3 mb-0 small">Spulen: Beim Beschreiben neuer Tags zählt die App automatisch
+            mit (je nach Einstellung 1 oder 2 Tags pro Spule). Mit − und + korrigierst du den Bestand, z. B. wenn eine
+            Spule leer ist.</p>
         <p class="text-body-secondary mt-3 mb-0" id="libraryEmpty">Noch keine Filamente. Sobald du einen Tag beschreibst oder einliest, erscheint er hier.</p>
+    </div>
+
+    <div class="p-4 mb-4 border rounded-3 bg-body-tertiary" id="settingsSection">
+        <h2 class="mb-3">Einstellungen</h2>
+        <form id="settingsForm" autocomplete="off" onsubmit="return false;">
+            <div class="row">
+                <div class="col-md-4 mb-3">
+                    <label for="tagsPerSpool" class="form-label">Tags pro Spule</label>
+                    <select class="form-select" id="tagsPerSpool">
+                        <option value="2">2 Tags (eine pro Seite, Standard)</option>
+                        <option value="1">1 Tag</option>
+                    </select>
+                    <div class="form-text">Damit die App beim Beschreiben die Spulen richtig mitzählt</div>
+                </div>
+            </div>
+            <h4 class="mt-2">Home Assistant</h4>
+            <p class="text-body-secondary">Deine Filamente erscheinen in Home Assistant als To-do-Liste, z. B.
+                „2× Sunlu PETG · Schwarz · 1 kg“. Hakst du dort einen Eintrag ab, zählt die App eine Spule als
+                verbraucht. Abgeglichen wird bei jeder Änderung und alle 5 Minuten, solange die App läuft.</p>
+            <div class="form-check form-switch mb-3">
+                <input class="form-check-input" type="checkbox" role="switch" id="haEnabled">
+                <label class="form-check-label" for="haEnabled">Mit Home Assistant abgleichen</label>
+            </div>
+            <div class="row">
+                <div class="col-md-5 mb-3">
+                    <label for="haUrl" class="form-label">Adresse von Home Assistant</label>
+                    <input type="text" class="form-control" id="haUrl" placeholder="http://homeassistant.local:8123">
+                    <div class="form-text">So, wie du Home Assistant im Browser auf dem Laptop öffnest</div>
+                </div>
+                <div class="col-md-4 mb-3">
+                    <label for="haToken" class="form-label">Langlebiger Zugriffstoken</label>
+                    <input type="password" class="form-control" id="haToken" autocomplete="new-password">
+                    <div class="form-text" id="haTokenHelp">Profil → Sicherheit → Langlebige Zugriffstoken</div>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <label for="haEntity" class="form-label">To-do-Liste</label>
+                    <input type="text" class="form-control" id="haEntity" placeholder="todo.filamente">
+                </div>
+            </div>
+            <button class="btn btn-dark me-2" type="button" onclick="saveSettings()">Speichern</button>
+            <button class="btn btn-outline-dark me-2" type="button" onclick="testHA()">Verbindung testen</button>
+            <button class="btn btn-outline-dark" type="button" onclick="socket.emit('ha_sync_now')">Jetzt abgleichen
+            </button>
+            <div class="mt-3 small" id="haTestResult"></div>
+            <div class="mt-2 small" id="haStatus"></div>
+        </form>
     </div>
 
     {% include 'components/foot.html' %}
@@ -251,10 +306,13 @@
     <script src="/static/script/color-picker.js"></script>
     <script src="/static/script/presets.js"></script>
     <script src="/static/script/library.js"></script>
+    <script src="/static/script/settings.js"></script>
     <script>
         updatePresets({{ filament_presets | tojson }});
         updateUserPresets({{ user_presets | tojson }});
         updateLibrary({{ library | tojson }});
+        applySettings({{ settings | tojson }});
+        showHAStatus({{ ha_status | tojson }});
     </script>
     <script src="/static/script/websocket.js"></script>
 </div>

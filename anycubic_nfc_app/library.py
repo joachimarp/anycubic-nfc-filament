@@ -99,9 +99,18 @@ def _init() -> None:
                 uids         TEXT NOT NULL DEFAULT '[]',
                 created      REAL NOT NULL,
                 updated      REAL NOT NULL,
-                manufacturer TEXT NOT NULL DEFAULT ''
+                manufacturer TEXT NOT NULL DEFAULT '',
+                stock        INTEGER NOT NULL DEFAULT 0,
+                unpaired     INTEGER NOT NULL DEFAULT 0
             )""")
         columns = [r["name"] for r in conn.execute("PRAGMA table_info(filaments)")]
+        if "stock" not in columns:
+            # Upgrade: estimate the number of spools from the tags (2 tags per spool), at least 1
+            conn.execute("ALTER TABLE filaments ADD COLUMN stock INTEGER NOT NULL DEFAULT 0")
+            conn.execute("ALTER TABLE filaments ADD COLUMN unpaired INTEGER NOT NULL DEFAULT 0")
+            for row in conn.execute("SELECT id, uids FROM filaments").fetchall():
+                tags = len(json.loads(row["uids"]))
+                conn.execute("UPDATE filaments SET stock = ? WHERE id = ?", (max(1, (tags + 1) // 2), row["id"]))
         if "manufacturer" not in columns:
             # Upgrade from the version without manufacturer column
             conn.execute("ALTER TABLE filaments ADD COLUMN manufacturer TEXT NOT NULL DEFAULT ''")
@@ -134,8 +143,12 @@ def _store_fingerprint(conn: sqlite3.Connection, entry_id: int, data: dict[str, 
         if uid not in uids:
             uids.append(uid)
     note = other["note"] or me["note"]
+    # Columns may not exist yet while an old database is being upgraded
+    stock = (other["stock"] if "stock" in other.keys() else 0) + (me["stock"] if "stock" in me.keys() else 0)
     conn.execute("UPDATE filaments SET uids = ?, note = ?, updated = ? WHERE id = ?",
                  (json.dumps(uids), note, max(other["updated"], me["updated"]), other["id"]))
+    if "stock" in other.keys():
+        conn.execute("UPDATE filaments SET stock = ? WHERE id = ?", (stock, other["id"]))
     conn.execute("DELETE FROM filaments WHERE id = ?", (entry_id,))
     return other["id"]
 
@@ -145,6 +158,7 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     data = json.loads(row["data"])
     data["manufacturer"] = row["manufacturer"]
     return {
+        "stock": row["stock"],
         "id": row["id"],
         "name": row["name"],
         "manufacturer": row["manufacturer"],
@@ -171,8 +185,25 @@ def _remove_uid_elsewhere(conn: sqlite3.Connection, uid: Optional[str], keep_id:
             conn.execute("UPDATE filaments SET uids = ? WHERE id = ?", (json.dumps(uids), row["id"]))
 
 
+def _count_new_tag(conn: sqlite3.Connection, entry_id: int, tags_per_spool: int) -> None:
+    """
+    A new tag was written for this filament: with 2 tags per spool, every second tag starts a new spool
+    (the first tag of a pair counts, the second completes it)
+    """
+    row = conn.execute("SELECT stock, unpaired FROM filaments WHERE id = ?", (entry_id,)).fetchone()
+    stock, unpaired = row["stock"], row["unpaired"]
+    if tags_per_spool <= 1:
+        stock += 1
+    elif unpaired:
+        unpaired = 0
+    else:
+        stock += 1
+        unpaired = 1
+    conn.execute("UPDATE filaments SET stock = ?, unpaired = ? WHERE id = ?", (stock, unpaired, entry_id))
+
+
 def record(spec: dict[str, Any], uid: Optional[str], source: str,
-           manufacturer: Optional[str] = None) -> Optional[int]:
+           manufacturer: Optional[str] = None, tags_per_spool: int = 2) -> Optional[int]:
     """
     Store a written ("written") or scanned ("scanned") filament. Returns the entry id.
     :param manufacturer: Manufacturer for the library. None: take it from the tag data ("AC" -> Anycubic)
@@ -194,20 +225,26 @@ def record(spec: dict[str, Any], uid: Optional[str], source: str,
         manufacturer = clean_manufacturer(manufacturer)
         fp = _fingerprint(data, manufacturer)
         row = conn.execute("SELECT * FROM filaments WHERE fingerprint = ?", (fp,)).fetchone()
+        new_tag = False
         if row:
             uids = json.loads(row["uids"])
             if uid and uid not in uids:
                 uids.append(uid)
+                new_tag = True
             conn.execute("UPDATE filaments SET uids = ?, updated = ? WHERE id = ?",
                          (json.dumps(uids), now, row["id"]))
             entry_id = row["id"]
         else:
             cur = conn.execute(
-                "INSERT INTO filaments (fingerprint, name, manufacturer, data, source, uids, created, updated) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO filaments (fingerprint, name, manufacturer, data, source, uids, created, updated, stock) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
                 (fp, _default_name(manufacturer, data), manufacturer, json.dumps(data), source,
-                 json.dumps([uid] if uid else []), now, now))
+                 json.dumps([uid] if uid else []), now, now,
+                 1 if source == "scanned" else 0))  # A scanned spool is obviously there
             entry_id = cur.lastrowid
+            new_tag = bool(uid) or source == "written"
+        if source == "written" and new_tag:
+            _count_new_tag(conn, entry_id, tags_per_spool)
         _remove_uid_elsewhere(conn, uid, entry_id)
         return entry_id
 
@@ -251,6 +288,20 @@ def update(entry_id: int, name: Optional[str] = None, note: Optional[str] = None
                 entry_id = _store_fingerprint(conn, entry_id, data, manufacturer)
         if name is not None and name.strip():
             conn.execute("UPDATE filaments SET name = ? WHERE id = ?", (name.strip()[:60], entry_id))
+
+
+def change_stock(entry_id: int, delta: int = 0, value: Optional[int] = None) -> Optional[int]:
+    """
+    Change the number of spools in stock (never below 0). Returns the new value.
+    """
+    with _lock, _connect() as conn:
+        row = conn.execute("SELECT stock FROM filaments WHERE id = ?", (entry_id,)).fetchone()
+        if row is None:
+            return None
+        stock = max(0, min(999, value if value is not None else row["stock"] + delta))
+        conn.execute("UPDATE filaments SET stock = ?, unpaired = 0, updated = ? WHERE id = ?",
+                     (stock, time.time(), entry_id))
+        return stock
 
 
 def delete(entry_id: int) -> None:

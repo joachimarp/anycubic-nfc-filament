@@ -47,6 +47,7 @@ function searchText(entry) {
         d.range_a.nozzle_min + "-" + d.range_a.nozzle_max,
         d.bed_min + "\u00b0", d.bed_max + "\u00b0",
         entry.source === "scanned" ? "scanned gescannt eingelesen" : "written geschrieben",
+        entry.stock > 0 ? "vorrätig da" : "leer aufgebraucht",
         entry.uids.join(" ")
     ].join(" ").toLowerCase();
 }
@@ -66,11 +67,13 @@ function renderLibrary() {
     const body = document.getElementById("libraryBody");
     body.innerHTML = "";
     const query = librarySearch.value.trim();
-    const entries = library.filter((e) => matchesSearch(e, query));
+    const hideEmpty = document.getElementById("hideEmpty").checked;
+    const entries = library.filter((e) => matchesSearch(e, query) && !(hideEmpty && e.stock <= 0));
     entries.forEach((entry) => {
         const d = entry.data;
         const row = document.createElement("tr");
         row.dataset.id = entry.id;
+        if(entry.stock <= 0) row.classList.add("library-used-up");
 
         const swatch = document.createElement("span");
         swatch.className = "library-swatch";
@@ -86,6 +89,7 @@ function renderLibrary() {
         const sub = document.createElement("div");
         sub.className = "small text-body-secondary";
         sub.textContent = (entry.source === "scanned" ? "Eingelesen" : "Geschrieben") + " \u00b7 " + formatDate(entry.updated) +
+            " \u00b7 " + entry.tag_count + (entry.tag_count === 1 ? " Tag" : " Tags") +
             (entry.note ? " \u00b7 " + entry.note : "");
         sub.title = "Zuletzt verwendet: " + formatDateTime(entry.updated);
         name.appendChild(sub);
@@ -93,10 +97,29 @@ function renderLibrary() {
 
         cell(row, entry.manufacturer || "\u2013");
         cell(row, d.type);
-        cell(row, formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C"));
-        cell(row, formatRange(d.bed_min, d.bed_max, "\u00b0C"));
+        const temps = document.createElement("div");
+        temps.className = "small lh-sm";
+        temps.innerHTML = "";
+        const nozzle = document.createElement("div");
+        nozzle.textContent = "D\u00fcse " + formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C");
+        const bed = document.createElement("div");
+        bed.className = "text-body-secondary";
+        bed.textContent = "Bett " + formatRange(d.bed_min, d.bed_max, "\u00b0C");
+        temps.append(nozzle, bed);
+        cell(row, temps);
         cell(row, formatWeight(d.weight));
-        cell(row, String(entry.tag_count));
+        const stock = document.createElement("div");
+        stock.className = "library-stock";
+        const minus = button("\u2212", "btn-outline-secondary stock-btn", () => changeStock(entry, -1));
+        minus.title = "Eine Spule weniger (z. B. aufgebraucht)";
+        minus.disabled = entry.stock <= 0;
+        const count = document.createElement("span");
+        count.className = "stock-count";
+        count.textContent = entry.stock > 0 ? String(entry.stock) : "leer";
+        const plus = button("+", "btn-outline-secondary stock-btn", () => changeStock(entry, 1));
+        plus.title = "Eine Spule mehr";
+        stock.append(minus, count, plus);
+        cell(row, stock, "text-center library-stock-cell");
 
         const actions = document.createElement("div");
         actions.className = "text-end";
@@ -110,10 +133,15 @@ function renderLibrary() {
         body.appendChild(row);
     });
     document.getElementById("libraryEmpty").style.display = library.length ? "none" : "";
+    const spools = library.reduce((sum, e) => sum + Math.max(0, e.stock), 0);
+    const kinds = library.filter((e) => e.stock > 0).length;
+    document.getElementById("libraryTotals").textContent = library.length ?
+        spools + (spools === 1 ? " Spule" : " Spulen") + " von " + kinds + (kinds === 1 ? " Filament" : " Filamenten") +
+        " vorrätig" : "";
     if(library.length && !entries.length) {
         const row = document.createElement("tr");
         const td = cell(row, "Kein Filament passt zu \u201e" + query + "\u201c.", "text-body-secondary");
-        td.colSpan = 9;
+        td.colSpan = 8;
         body.appendChild(row);
     }
 }
@@ -159,6 +187,10 @@ function loadLibraryEntry(entry) {
     window.scrollTo({top: 0, behavior: "smooth"});
 }
 
+function changeStock(entry, delta) {
+    socket.emit("library_stock", {"id": entry.id, "delta": delta});
+}
+
 function writeLibraryEntry(entry) {
     // Put the entry into the form (so the form shows what is being written), then write
     loadFilamentData(Object.assign({}, entry.data, {"manufacturer": entry.manufacturer}));
@@ -186,12 +218,12 @@ function csvValue(value) {
 }
 
 function exportLibrary() {
-    const header = ["Name", "Notiz", "Typ", "Hersteller", "Farbe", "Düse min", "Düse max", "Bett min", "Bett max", "Gewicht (g)", "Tags", "Tag-IDs", "Quelle", "Erstellt", "Zuletzt verwendet"];
+    const header = ["Name", "Notiz", "Typ", "Hersteller", "Farbe", "Düse min", "Düse max", "Bett min", "Bett max", "Gewicht (g)", "Spulen", "Tags", "Tag-IDs", "Quelle", "Erstellt", "Zuletzt verwendet"];
     const lines = [header.join(";")];
     library.forEach((e) => {
         const d = e.data;
         lines.push([e.name, e.note, d.type, d.manufacturer, d.color, d.range_a.nozzle_min, d.range_a.nozzle_max,
-            d.bed_min, d.bed_max, d.weight, e.tag_count, e.uids.join(" "), e.source === "scanned" ? "eingelesen" : "geschrieben",
+            d.bed_min, d.bed_max, d.weight, e.stock, e.tag_count, e.uids.join(" "), e.source === "scanned" ? "eingelesen" : "geschrieben",
             formatDateTime(e.created), formatDateTime(e.updated)].map(csvValue).join(";"));
     });
     // BOM so that Excel opens umlauts correctly
@@ -199,4 +231,12 @@ function exportLibrary() {
 }
 
 librarySearch.addEventListener("input", renderLibrary);
+(function() {
+    const box = document.getElementById("hideEmpty");
+    try { box.checked = localStorage.getItem("hideEmpty") === "1"; } catch(e) {}
+    box.addEventListener("change", () => {
+        try { localStorage.setItem("hideEmpty", box.checked ? "1" : "0"); } catch(e) {}
+        renderLibrary();
+    });
+})();
 librarySearch.addEventListener("keydown", (e) => { if(e.key === "Escape") { librarySearch.value = ""; renderLibrary(); } });

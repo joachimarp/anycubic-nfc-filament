@@ -91,3 +91,31 @@
     padding-left: 6px;
     padding-right: 6px;
 }
+
+.library-used-up td {
+    opacity: 0.5;
+}
+
+.library-used-up td:last-child, .library-used-up td.library-stock-cell {
+    opacity: 1;
+}
+
+.library-stock {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.library-stock .stock-btn {
+    width: 28px;
+    padding-left: 0;
+    padding-right: 0;
+    margin-left: 0 !important;
+    line-height: 1.1;
+}
+
+.library-stock .stock-count {
+    min-width: 30px;
+    text-align: center;
+    font-weight: 600;
+}

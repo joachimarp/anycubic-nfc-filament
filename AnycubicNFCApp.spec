@@ -14,6 +14,7 @@ a = Analysis(
         'engineio.async_drivers.threading',
         'simple_websocket',
         'clr',
+        'keyring.backends.Windows',
         'webview.platforms.winforms',
         'webview.platforms.edgechromium',
     ],

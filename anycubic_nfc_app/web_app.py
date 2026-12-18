@@ -9,7 +9,7 @@ from smartcard.System import readers
 from .nfc_manager import SpoolReader, NFCReader
 from .nfc_manager.nfc_reader import RESULT_OK
 from .paths import user_data_dir
-from . import library
+from . import library, settings, ha_sync
 
 # App settings
 app = Flask(__name__)
@@ -191,6 +191,13 @@ def save_user_presets(presets: dict[str, dict[str, Any]]) -> None:
 
 spool_reader: SpoolReader = SpoolReader()
 
+# Home Assistant to-do list sync (runs in the background, does nothing while switched off)
+ha = ha_sync.HASync(
+    on_status=lambda status: socketio.emit("ha_status", status),
+    on_library_changed=lambda: socketio.emit("library", library.list_all()),
+)
+ha.trigger()  # Sync once on start
+
 
 @app.route("/", methods=["GET"])
 def root():
@@ -201,6 +208,8 @@ def root():
                            user_presets=load_user_presets(),
                            library=library.list_all(),
                            manufacturers=library.manufacturers(),
+                           settings=settings.public(),
+                           ha_status=ha.status,
                            filament_types=SpoolReader.get_available_filament_types())
 
 
@@ -244,6 +253,64 @@ def delete_preset(payload: dict[str, Any]):
 
 def _send_library(socket_id) -> None:
     socketio.emit("library", library.list_all(), to=socket_id)
+    ha.trigger()
+
+
+@socketio.on("library_stock")
+def library_stock(payload: dict[str, Any]):
+    """
+    Change the number of spools in stock: {"id": ..., "delta": +1/-1} or {"id": ..., "value": n}
+    """
+    try:
+        entry_id = int(payload.get("id"))
+        if "value" in payload:
+            library.change_stock(entry_id, value=int(payload["value"]))
+        else:
+            library.change_stock(entry_id, delta=max(-1, min(1, int(payload.get("delta", 0)))))
+    except (TypeError, ValueError):
+        pass
+    _send_library(request.sid)
+
+
+# ---------------------------------------------------------------- settings / Home Assistant
+
+@socketio.on("settings_save")
+def settings_save(payload: dict[str, Any]):
+    settings.update(payload or {})
+    socketio.emit("settings", settings.public(), to=request.sid)
+    ha.trigger()
+
+
+@socketio.on("ha_test")
+def ha_test(payload: dict[str, Any]):
+    """
+    Test address, token and to-do list without saving. An empty token means: use the stored one.
+    """
+    socketio.start_background_task(_ha_test_async, dict(payload or {}), request.sid)
+
+
+def _ha_test_async(payload: dict[str, Any], socket_id):
+    url = str(payload.get("ha_url") or "").strip().rstrip("/")
+    if url and not url.startswith(("http://", "https://")):
+        url = "http://" + url
+    entity = str(payload.get("ha_entity") or "todo.filamente").strip().lower()
+    if not entity.startswith("todo."):
+        entity = "todo." + entity
+    token = str(payload.get("ha_token") or "").strip() or settings.get_token() or ""
+    if not url or not token:
+        socketio.emit("ha_test_result", {"ok": False, "message": "Bitte Adresse und Token eintragen."}, to=socket_id)
+        return
+    try:
+        name = ha_sync.test_connection(url, token, entity)
+        socketio.emit("ha_test_result", {"ok": True, "message": f"Verbindung klappt, Liste „{name}“ gefunden."},
+                      to=socket_id)
+    except ha_sync.HAError as e:
+        socketio.emit("ha_test_result", {"ok": False, "message": str(e)}, to=socket_id)
+
+
+@socketio.on("ha_sync_now")
+def ha_sync_now():
+    ha.trigger()
 
 
 @socketio.on("library_update")
@@ -367,7 +434,8 @@ def _write_tag_async(tag_data: dict[str, Any], exclude_uid: Optional[str], socke
     library_id = None
     if code == RESULT_OK:
         try:
-            library_id = library.record(tag_data, uid, "written", manufacturer=tag_data.get("library_manufacturer", ""))
+            library_id = library.record(tag_data, uid, "written", manufacturer=tag_data.get("library_manufacturer", ""),
+                                        tags_per_spool=settings.get("tags_per_spool"))
         except Exception as e:
             print(f"[Error] Library: {e}")
     socketio.emit("write_done", {

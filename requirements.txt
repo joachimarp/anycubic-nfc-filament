@@ -4,3 +4,4 @@ simple-websocket
 pyscard
 pywebview
 pyinstaller
+keyring

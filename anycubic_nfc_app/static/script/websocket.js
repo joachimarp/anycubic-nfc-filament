@@ -177,6 +177,18 @@ socket.on("library", (entries) => {
     updateLibrary(entries);
 });
 
+socket.on("settings", (s) => {
+    applySettings(s);
+});
+
+socket.on("ha_status", (status) => {
+    showHAStatus(status);
+});
+
+socket.on("ha_test_result", (result) => {
+    showMessage("haTestResult", result.ok, result.message);
+});
+
 socket.on("user_presets", (presets) => {
     updateUserPresets(presets);
 });
