@@ -157,27 +157,29 @@
 }
 
 #labelPrint .label-color {
-    width: 18%;
+    flex: none;
     border-right: 0.3mm solid #000;
 }
 
 #labelPrint .label-text {
     flex: 1;
-    padding: 1.2mm 1.8mm;
-    line-height: 1.25;
+    min-width: 0;
+    padding: 1.2mm 1.5mm;
+    line-height: 1.2;
     overflow: hidden;
 }
 
 #labelPrint .label-title {
     font-weight: bold;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin-bottom: 0.4mm;
+    margin-bottom: 0.3mm;
 }
 
 #labelPrint .label-text div {
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
+}
+
+#labelPrint .label-text div.label-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }

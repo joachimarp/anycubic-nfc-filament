@@ -344,18 +344,35 @@
             <div class="mt-2 small" id="haStatus"></div>
 
             <h4 class="mt-4">Etiketten</h4>
-            <div class="row">
-                <div class="col-md-4 mb-3">
-                    <label for="labelSize" class="form-label">Etikettengröße</label>
-                    <select class="form-select" id="labelSize">
-                        <option value="62x29">62 × 29 mm (z. B. Brother DK-11209)</option>
+            <div class="row align-items-end">
+                <div class="col-md-5 mb-3">
+                    <label for="labelPreset" class="form-label">Etikettengröße</label>
+                    <select class="form-select" id="labelPreset">
+                        <option value="40x30">40 × 30 mm (z. B. Clabel, viele Thermodrucker)</option>
                         <option value="50x30">50 × 30 mm</option>
+                        <option value="50x25">50 × 25 mm</option>
+                        <option value="60x40">60 × 40 mm</option>
+                        <option value="62x29">62 × 29 mm (z. B. Brother DK-11209)</option>
                         <option value="89x36">89 × 36 mm (Adressetikett)</option>
                         <option value="100x50">100 × 50 mm</option>
+                        <option value="custom">Eigene Größe…</option>
                     </select>
-                    <div class="form-text">Etikett drucken: in der Datenbank auf „Ändern“ und dann auf „Etikett drucken“</div>
+                </div>
+                <div class="col-md-4 mb-3">
+                    <div class="input-group">
+                        <input type="number" class="form-control" id="labelWidth" min="15" max="150" aria-label="Breite">
+                        <span class="input-group-text">×</span>
+                        <input type="number" class="form-control" id="labelHeight" min="15" max="150" aria-label="Höhe">
+                        <span class="input-group-text">mm</span>
+                    </div>
+                </div>
+                <div class="col-md-3 mb-3">
+                    <button class="btn btn-outline-dark" type="button" onclick="printTestLabel()">Testetikett</button>
                 </div>
             </div>
+            <div class="form-text mb-3">Breite × Höhe so, wie das Etikett aus dem Drucker kommt. Im Druckdialog
+                dieselbe Papiergröße und „Tatsächliche Größe“ wählen. Ein Etikett druckst du in der Datenbank über
+                „Ändern“ → „Etikett drucken“.</div>
 
             <h4 class="mt-2">Datensicherung</h4>
             <p class="text-body-secondary mb-2">Sichert Filament-Datenbank, Vorlagen und Einstellungen in eine Datei

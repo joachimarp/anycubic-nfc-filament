@@ -7,8 +7,7 @@ function applySettings(s) {
     document.getElementById("haUrl").value = s.ha_url || "";
     document.getElementById("haEntity").value = s.ha_entity || "todo.filamente";
     document.getElementById("haBuyEntity").value = s.ha_buy_entity || "";
-    document.getElementById("labelSize").value = s.label_size || "62x29";
-    labelSize = s.label_size || "62x29";
+    showLabelSize(s.label_size || "40x30");
     const token = document.getElementById("haToken");
     token.value = "";
     token.placeholder = s.ha_has_token ? "gespeichert \u2013 leer lassen, um ihn zu behalten" : "Token hier einfügen";
@@ -57,9 +56,36 @@ document.getElementById("tagsPerSpool").addEventListener("change", () => {
     socket.emit("settings_save", {"tags_per_spool": document.getElementById("tagsPerSpool").value});
 });
 
-document.getElementById("labelSize").addEventListener("change", () => {
-    labelSize = document.getElementById("labelSize").value;
-    socket.emit("settings_save", {"label_size": labelSize});
+function showLabelSize(size) {
+    labelSize = size;
+    const [w, h] = size.split("x");
+    document.getElementById("labelWidth").value = w;
+    document.getElementById("labelHeight").value = h;
+    const preset = document.getElementById("labelPreset");
+    preset.value = Array.from(preset.options).some((o) => o.value === size) ? size : "custom";
+}
+
+function saveLabelSize(size) {
+    if(!/^\d{2,3}x\d{2,3}$/.test(size)) return;
+    const [w, h] = size.split("x").map(Number);
+    if(w < 15 || h < 15 || w > 150 || h > 150) return;
+    showLabelSize(size);
+    socket.emit("settings_save", {"label_size": size});
+}
+
+document.getElementById("labelPreset").addEventListener("change", (e) => {
+    if(e.target.value === "custom") {
+        document.getElementById("labelWidth").focus();
+    } else {
+        saveLabelSize(e.target.value);
+    }
+});
+
+["labelWidth", "labelHeight"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => {
+        saveLabelSize(parseInt(document.getElementById("labelWidth").value) + "x" +
+            parseInt(document.getElementById("labelHeight").value));
+    });
 });
 
 // ---------------------------------------------------------------- backup

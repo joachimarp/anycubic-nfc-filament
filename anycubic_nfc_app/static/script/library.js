@@ -305,46 +305,94 @@ function deleteEditedEntry() {
 
 // ---------------------------------------------------------------- label
 
-var labelSize = "62x29";
+var labelSize = "40x30";
+
+// Rough German colour names (thermal printers print black only, so the colour is also written as a word)
+const COLOR_NAMES = [
+    ["Schwarz", [25, 25, 25]], ["Weiß", [245, 245, 245]], ["Grau", [128, 128, 128]], ["Hellgrau", [190, 190, 190]],
+    ["Silber", [170, 170, 175]], ["Rot", [210, 30, 30]], ["Dunkelrot", [130, 20, 30]], ["Orange", [245, 130, 20]],
+    ["Gelb", [245, 215, 30]], ["Gold", [200, 160, 60]], ["Beige", [215, 190, 150]], ["Braun", [120, 75, 40]],
+    ["Grün", [40, 160, 60]], ["Dunkelgrün", [20, 80, 40]], ["Hellgrün", [140, 215, 90]], ["Türkis", [30, 190, 180]],
+    ["Hellblau", [120, 180, 235]], ["Blau", [40, 80, 190]], ["Dunkelblau", [20, 35, 100]], ["Lila", [120, 60, 170]],
+    ["Violett", [160, 100, 210]], ["Pink", [240, 90, 160]], ["Rosa", [245, 180, 200]], ["Magenta", [200, 30, 140]]
+];
+
+function colorName(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    if(!m) return "";
+    const rgb = [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
+    let best = "", bestDist = Infinity;
+    COLOR_NAMES.forEach(([name, c]) => {
+        const dist = 2 * (rgb[0] - c[0]) ** 2 + 4 * (rgb[1] - c[1]) ** 2 + 3 * (rgb[2] - c[2]) ** 2;
+        if(dist < bestDist) { bestDist = dist; best = name; }
+    });
+    return best;
+}
 
 function printEditedLabel() {
     if(editedEntry) printLabel(editedEntry);
 }
 
-function printLabel(entry) {
-    const [w, h] = labelSize.split("x").map(Number);
+function labelLines(entry) {
     const d = entry.data;
+    const cname = colorName(d.color);
+    return [
+        [entry.manufacturer, d.type].filter(Boolean).join(" \u00b7 "),
+        [cname, formatWeight(d.weight)].filter(Boolean).join(" \u00b7 "),
+        "D\u00fcse " + formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C"),
+        "Bett " + formatRange(d.bed_min, d.bed_max, "\u00b0C"),
+        entry.location ? "Ort: " + entry.location : "",
+        entry.dried_at ? "Getrocknet " + formatDate(entry.dried_at) : ""
+    ].filter(Boolean);
+}
+
+function printLabel(entry) {
+    renderLabel(entry.name, entry.data.color, labelLines(entry));
+}
+
+function printTestLabel() {
+    renderLabel("Testetikett " + labelSize.replace("x", " \u00d7 ") + " mm", "#000000",
+        ["Hersteller \u00b7 PLA+", "Schwarz \u00b7 1 kg", "D\u00fcse 190\u2013230 \u00b0C", "Bett 50\u201360 \u00b0C"]);
+}
+
+function renderLabel(title, color, lines) {
+    const [w, h] = labelSize.split("x").map(Number);
     const area = document.getElementById("labelPrint");
     area.innerHTML = "";
     const label = document.createElement("div");
     label.className = "label";
     label.style.width = w + "mm";
     label.style.height = h + "mm";
-    const color = document.createElement("div");
-    color.className = "label-color";
-    color.style.backgroundColor = d.color || "#ffffff";
+    const swatch = document.createElement("div");
+    swatch.className = "label-color";
+    swatch.style.backgroundColor = color || "#ffffff";
+    swatch.style.width = Math.min(w * 0.12, 8) + "mm";
     const text = document.createElement("div");
     text.className = "label-text";
-    text.style.fontSize = (h * 0.095) + "mm";
-    const title = document.createElement("div");
-    title.className = "label-title";
-    title.style.fontSize = (h * 0.16) + "mm";
-    title.textContent = entry.name;
-    const line1 = document.createElement("div");
-    line1.textContent = [entry.manufacturer, d.type, formatWeight(d.weight)].filter(Boolean).join(" \u00b7 ");
-    const line2 = document.createElement("div");
-    line2.textContent = "D\u00fcse " + formatRange(d.range_a.nozzle_min, d.range_a.nozzle_max, "\u00b0C") +
-        " \u00b7 Bett " + formatRange(d.bed_min, d.bed_max, "\u00b0C");
-    text.append(title, line1, line2);
-    const extra = [entry.location ? "\ud83d\udccd " + entry.location : "",
-        entry.dried_at ? "getrocknet " + formatDate(entry.dried_at) : ""].filter(Boolean).join(" \u00b7 ");
-    if(extra) {
-        const line3 = document.createElement("div");
-        line3.textContent = extra;
-        text.appendChild(line3);
-    }
-    label.append(color, text);
+    const titleEl = document.createElement("div");
+    titleEl.className = "label-title";
+    titleEl.textContent = title;
+    text.appendChild(titleEl);
+    lines.forEach((line) => {
+        const el = document.createElement("div");
+        el.textContent = line;
+        text.appendChild(el);
+    });
+    label.append(swatch, text);
     area.appendChild(label);
+
+    // Make the text as big as possible while everything still fits (measured off-screen)
+    area.style.cssText = "display:block; position:fixed; left:-3000px; top:0;";
+    const fits = () => text.scrollHeight <= text.clientHeight + 0.5 &&
+        Array.from(text.children).every((el) => el.scrollWidth <= el.clientWidth + 0.5);
+    let size = h * 0.2;  // mm
+    for(let i = 0; i < 60; i++) {
+        text.style.fontSize = size + "mm";
+        titleEl.style.fontSize = (size * 1.3) + "mm";
+        if(fits() || size < 1.2) break;
+        size *= 0.94;
+    }
+    area.style.cssText = "";
     document.getElementById("labelPageStyle").textContent =
         "@media print { @page { size: " + w + "mm " + h + "mm; margin: 0; } }";
     setTimeout(() => window.print(), 50);
